@@ -86,6 +86,15 @@ export class ConnectedValues extends SudokuConstraintHandler {
     return this._sets;
   }
 
+  // The handler spans a whole layer, so on a var-cell layer the default (its
+  // cell count) would outweigh every other constraint and make search branch
+  // on the layer. On the main grid it is kept: there it raises every grid
+  // cell alike, which search is tuned for.
+  priority(geometry) {
+    const onMainGrid = this.cells[0] === 0 && geometry.numGridCells > 0;
+    return onMainGrid ? super.priority(geometry) : 0;
+  }
+
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     const lookupTables = LookupTables.get(geometry.numValues);
     this._valueMasks = [...this._sets.keys()].map((values) => {

@@ -494,6 +494,12 @@ const puzzlesLargeGrids = [
     ...PUZZLE_INDEX.get('Samurai Sudoku'),
     input: '/data/scripts/samurai_sudoku.iss',
   },
+  {
+    // A 17x17 Var layer (columns past the old 16 limit) with ConnectedValues.
+    // Without the connectivity the loop can split, so it isn't unique.
+    ...PUZZLE_INDEX.get('Sloopoku'),
+    input: '/data/scripts/sloopoku.iss',
+  },
 ];
 
 export const solveCollections = [

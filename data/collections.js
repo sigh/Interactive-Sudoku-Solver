@@ -466,6 +466,14 @@ const EXAMPLE_OTHER_VARIANTS = [
     constraintTypes: ['6x6', 'Var', 'Replicate', 'ConnectedValues', 'NFA: degree', 'NFA: no-touch', 'NFA: entropic', 'NFA: vision'],
   },
   {
+    name: 'Sloopoku',
+    comment: 'Loop puzzle; the loop runs alongside itself, so it lives on a 17x17 layer of cells and edges where one connected region proves a single loop',
+    src: ['https://www.youtube.com/watch?v=uBc80Z91uK4', 'https://app.crackingthecryptic.com/sudoku/6mBf9mr992'],
+    input: '/data/scripts/sloopoku.js',
+    solution: '237195648415386279869427531573618924146279385928543716784952163351764892692831457',
+    constraintTypes: ['Var', 'Replicate', 'ConnectedValues', 'Sandwich', 'Pair: on-loop', 'NFA: loop-degree'],
+  },
+  {
     name: 'Nordschleife',
     comment: 'Loop puzzle; the loop is modelled with state machines',
     src: ['https://www.youtube.com/watch?v=A8GBl5GGypA', 'https://sudokupad.app/0pshsj5ykr'],
