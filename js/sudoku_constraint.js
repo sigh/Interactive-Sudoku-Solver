@@ -3172,9 +3172,9 @@ export class SudokuConstraint {
       const m = /^(?:([1-9]\d*)x)?([1-9]\d*)$/.exec(size);
       this.count = m ? (+m[1] || 1) * +m[2] : 1;
       this.columns = m?.[1] ? +m[2] : 0;
-      if (this.columns > CellGeometry.MAX_SIZE) {
+      if (this.columns > CellGeometry.MAX_GRID_SIZE) {
         throw new Error(
-          `Var columns must be at most ${CellGeometry.MAX_SIZE}, got: ${this.columns}`);
+          `Var columns must be at most ${CellGeometry.MAX_GRID_SIZE}, got: ${this.columns}`);
       }
     }
 

@@ -1483,9 +1483,9 @@ await runTest('Var size accepts rowsxcolumns dimensions', () => {
   assert.equal(zero.count, 1);
   assert.equal(zero.columns, 0);
   // Columns are capped at the max grid dimension.
-  assert.equal(new SudokuConstraint.Var('D', '', '2x16').columns, 16);
-  assert.throws(() => new SudokuConstraint.Var('E', '', '2x17'),
-    /columns must be at most 16/);
+  assert.equal(new SudokuConstraint.Var('D', '', '2x24').columns, 24);
+  assert.throws(() => new SudokuConstraint.Var('E', '', '2x25'),
+    /columns must be at most 24/);
 });
 
 await runTest('Var.serialize round-trips both size forms', () => {

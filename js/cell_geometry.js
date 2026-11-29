@@ -1,6 +1,8 @@
 const { memoize, setPeek } = await import('./util.js' + self.VERSION_PARAM);
 
-const VALUE_BASE = 17;  // for parsing cell IDs
+// Cell IDs use one base-36 character per coordinate ('a' is 10). Up to 16 this
+// matches the original base-17 ids exactly, so serialized ids are unchanged.
+const VALUE_BASE = 36;
 
 // Upper bound on grid + var cells. A cell index is stored in 16 bits throughout
 // the solver, so this must stay below 2^16.
@@ -8,7 +10,11 @@ export const MAX_SEARCH_CELLS = 1000;
 
 export class CellGeometry {
   static MIN_SIZE = 1;
-  static MAX_SIZE = 16;
+  // Candidate sets are 16-bit masks.
+  static MAX_NUM_VALUES = 16;
+  // Rows and columns. Grids above MAX_NUM_VALUES can't be Sudoku grids, since
+  // they would need more values than a cell can hold.
+  static MAX_GRID_SIZE = 24;
 
   static SUDOKU_GRID_TYPE = 'Sudoku';
   static RAW_GRID_TYPE = 'Raw';
@@ -17,17 +23,13 @@ export class CellGeometry {
     this.SUDOKU_GRID_TYPE, this.RAW_GRID_TYPE, this.YIN_YANG_GRID_TYPE];
   static DEFAULT_GRID_TYPE = this.SUDOKU_GRID_TYPE;
 
-  static _isValidDimension(dim) {
-    return Number.isInteger(dim) && dim >= this.MIN_SIZE && dim <= this.MAX_SIZE;
-  }
-
   // Public factory for square grids (one arg) or rectangular grids (two args).
   // Optionally accepts a numValues override as the third argument.
   static fromGridSize(numRows, numCols = numRows, numValues = null, valueOffset = 0,
     gridType = this.DEFAULT_GRID_TYPE) {
-    if (!this._isValidDimension(numRows) || !this._isValidDimension(numCols)) {
-      return null;
-    }
+    // Callers (e.g. the parser) probe sizes with this, so an unsupported size
+    // returns null rather than throwing.
+    if (this._shapeError(numRows, numCols, numValues, gridType)) return null;
     return new CellGeometry(numRows, numCols, numValues, valueOffset, gridType);
   }
 
@@ -95,33 +97,56 @@ export class CellGeometry {
     return parts.join('~');
   }
 
+  // Why this shape is unsupported, or null if it is supported. The single
+  // source of the size and value-count limits, shared by the constructor and
+  // fromGridSize.
+  static _shapeError(numRows, numCols, numValues, gridType) {
+    const dims = [numRows, numCols];
+    if (!dims.every(d => Number.isInteger(d) && d >= this.MIN_SIZE)) {
+      return `Invalid dimensions: ${numRows}x${numCols}`;
+    }
+    const maxSize = this.MAX_GRID_SIZE;
+    if (dims.some(d => d > maxSize)) {
+      return `Grids can be at most ${maxSize}x${maxSize}.`;
+    }
+    numValues ??= this.defaultNumValues(numRows, numCols);
+    const max = this.MAX_NUM_VALUES;
+    const minNumValues = this.numValuesFloor(numRows, numCols, gridType);
+    if (minNumValues > max) {
+      return `Sudoku grids can be at most ${max}x${max}. ` +
+        'Use the Raw grid type for larger grids.';
+    }
+    if (numValues > max) {
+      return `Grids can have at most ${max} values.`;
+    }
+    if (numValues < minNumValues) {
+      const grid = gridType === this.SUDOKU_GRID_TYPE
+        ? `A ${numRows}x${numCols} Sudoku grid` : `A ${gridType} grid`;
+      return `${grid} needs at least ${minNumValues} values.`;
+    }
+    return null;
+  }
+
   constructor(numRows, numCols, numValues = null, valueOffset = 0,
     gridType = CellGeometry.DEFAULT_GRID_TYPE) {
-    if (!CellGeometry._isValidDimension(numRows) ||
-      !CellGeometry._isValidDimension(numCols)) {
-      throw Error(`Invalid dimensions: ${numRows}x${numCols}`);
-    }
     if (valueOffset !== 0 && valueOffset !== -1) {
       throw Error('Invalid valueOffset: ' + valueOffset);
     }
     if (!CellGeometry.GRID_TYPES.includes(gridType)) {
       throw Error('Invalid grid type: ' + gridType);
     }
+    if (numValues !== null && !Number.isInteger(numValues)) {
+      throw Error('Invalid numValues: ' + numValues);
+    }
+    const error = CellGeometry._shapeError(numRows, numCols, numValues, gridType);
+    if (error) throw Error(error);
 
     this.numRows = numRows;
     this.numCols = numCols;
     this.valueOffset = valueOffset;
     this.gridType = gridType;
-
-    // Derived properties
     this.numValues = numValues
-      ?? this.constructor.defaultNumValues(numRows, numCols);
-
-    const minNumValues = this.constructor.numValuesFloor(
-      numRows, numCols, gridType);
-    if (!Number.isInteger(this.numValues) || this.numValues < minNumValues || this.numValues > this.constructor.MAX_SIZE) {
-      throw Error('Invalid numValues: ' + this.numValues);
-    }
+      ?? CellGeometry.defaultNumValues(numRows, numCols);
 
     this.numGridCells = numRows * numCols;
 
@@ -299,7 +324,7 @@ export class CellGeometry {
   }
 
   static defaultNumValues(numRows, numCols) {
-    return Math.max(numRows, numCols);
+    return Math.min(Math.max(numRows, numCols), this.MAX_NUM_VALUES);
   }
 
   // The minimum numValues for a grid of the given type. A Sudoku grid needs
@@ -307,7 +332,7 @@ export class CellGeometry {
   // Raw grid just needs one.
   static numValuesFloor(numRows, numCols, gridType) {
     if (gridType === this.SUDOKU_GRID_TYPE) {
-      return this.defaultNumValues(numRows, numCols);
+      return Math.max(numRows, numCols);
     }
     if (gridType === this.YIN_YANG_GRID_TYPE) return 2;
     return 1;
@@ -620,11 +645,15 @@ export class CellGraph {
 }
 
 const CELL_ID_CHAR = new Uint8Array(128).fill(255);
-for (let i = 1; i <= CellGeometry.MAX_SIZE; i++) {
+for (let i = 1; i <= CellGeometry.MAX_GRID_SIZE; i++) {
   const c = i.toString(VALUE_BASE);
   CELL_ID_CHAR[c.charCodeAt(0)] = i - 1;
   CELL_ID_CHAR[c.toUpperCase().charCodeAt(0)] = i - 1;
 }
 
-export const GEOMETRY_MAX = CellGeometry.fromGridSize(CellGeometry.MAX_SIZE);
+// The largest grid with the most values. Use it to size buffers and to parse
+// any valid cell id.
+export const GEOMETRY_MAX = CellGeometry.fromGridSize(
+  CellGeometry.MAX_GRID_SIZE, CellGeometry.MAX_GRID_SIZE,
+  CellGeometry.MAX_NUM_VALUES, 0, CellGeometry.RAW_GRID_TYPE);
 export const GEOMETRY_9x9 = CellGeometry.fromGridSize(9);

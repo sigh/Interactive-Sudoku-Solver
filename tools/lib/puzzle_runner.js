@@ -175,7 +175,7 @@ export const injectSolutionGivens = (input, digits) => {
   let givens = '';
   for (let i = 0; i < digits.length; i++) {
     if (digits[i] === '.') continue;
-    // Cell ids use one base-17 character per coordinate (column 10 is 'a'), so
+    // Cell ids use one base-36 character per coordinate (column 10 is 'a'), so
     // decimal interpolation would build invalid ids on grids wider than 9.
     const cellId = geometry.makeCellId(...geometry.splitCellIndex(i));
     givens += `.~${cellId}_${solutionValue(digits[i], geometry)}`;

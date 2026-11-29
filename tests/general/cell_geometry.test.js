@@ -127,6 +127,39 @@ await runTest('fromShapeSpec throws on invalid dimensions', () => {
   assert.throws(() => CellGeometry.fromShapeSpec('0x9'));
   assert.throws(() => CellGeometry.fromShapeSpec('9x0'));
   assert.throws(() => CellGeometry.fromShapeSpec('17x9'));
+  assert.throws(() => CellGeometry.fromShapeSpec('25x9~~Raw'), /at most 24x24/);
+  assert.throws(() => CellGeometry.fromShapeSpec('9x25~~Raw'), /at most 24x24/);
+});
+
+await runTest('fromShapeSpec allows non-Sudoku grids up to 24x24', () => {
+  const raw = CellGeometry.fromShapeSpec('24x24~~Raw');
+  assert.equal(raw.numRows, 24);
+  assert.equal(raw.numCols, 24);
+  // The default value count is capped at 16.
+  assert.equal(raw.numValues, 16);
+  assert.equal(raw.name, '24x24~~Raw');
+
+  const wide = CellGeometry.fromShapeSpec('18x15~0-1~Raw');
+  assert.equal(wide.numValues, 2);
+  assert.equal(wide.name, '18x15~0-1~Raw');
+
+  const yinYang = CellGeometry.fromShapeSpec('20x20~~YinYang');
+  assert.equal(yinYang.numRows, 20);
+});
+
+await runTest('fromShapeSpec rejects Sudoku grids above 16 with a clear error', () => {
+  assert.throws(() => CellGeometry.fromShapeSpec('17x17'), /at most 16x16/);
+  assert.throws(() => CellGeometry.fromShapeSpec('17x17~1-17'), /at most 16x16/);
+});
+
+await runTest('fromGridSize returns null for sizes that need too many values', () => {
+  // Sudoku grids need one value per row, so above 16 the size is invalid.
+  assert.equal(CellGeometry.fromGridSize(24), null);
+  assert.equal(CellGeometry.fromGridSize(9, 20), null);
+  assert.equal(CellGeometry.fromGridSize(9, 9, 17), null);
+  // Raw grids above 16 are fine.
+  const raw = CellGeometry.fromGridSize(20, 20, null, 0, CellGeometry.RAW_GRID_TYPE);
+  assert.equal(raw.numValues, 16);
 });
 
 await runTest('fromShapeSpec parses a grid type', () => {
@@ -144,7 +177,10 @@ await runTest('fromShapeSpec parses a grid type', () => {
 
 await runTest('the Raw grid type floors numValues at one', () => {
   assert.equal(CellGeometry.fromShapeSpec('9x9~1-2~Raw').numValues, 2);
-  assert.throws(() => CellGeometry.fromShapeSpec('9x9~1-2'), /Invalid numValues/);
+  assert.throws(() => CellGeometry.fromShapeSpec('9x9~1-2'),
+    /A 9x9 Sudoku grid needs at least 9 values/);
+  assert.throws(() => CellGeometry.fromShapeSpec('9x9~0-16'),
+    /at most 16 values/);
 });
 
 await runTest('the YinYang grid type floors numValues at two', () => {
@@ -155,7 +191,8 @@ await runTest('the YinYang grid type floors numValues at two', () => {
 
   assert.equal(CellGeometry.fromShapeSpec('9x9~~YinYang').numValues, 9);
   assert.throws(
-    () => CellGeometry.fromShapeSpec('9x9~1~YinYang'), /Invalid numValues/);
+    () => CellGeometry.fromShapeSpec('9x9~1~YinYang'),
+    /A YinYang grid needs at least 2 values/);
 });
 
 await runTest('fromShapeSpec throws on invalid grid type specs', () => {
@@ -171,7 +208,7 @@ await runTest('withGridType keeps the value range and validates it', () => {
   assert.equal(raw.withGridType('Sudoku').name, '9x9~0-8');
 
   const shading = CellGeometry.fromShapeSpec('9x9~1-2~Raw');
-  assert.throws(() => shading.withGridType('Sudoku'), /Invalid numValues/);
+  assert.throws(() => shading.withGridType('Sudoku'), /needs at least 9 values/);
 });
 
 // ============================================================================
@@ -284,8 +321,8 @@ await runTest('GEOMETRY_9x9 is correct', () => {
 });
 
 await runTest('GEOMETRY_MAX is correct', () => {
-  assert.equal(GEOMETRY_MAX.numRows, 16);
-  assert.equal(GEOMETRY_MAX.numCols, 16);
+  assert.equal(GEOMETRY_MAX.numRows, 24);
+  assert.equal(GEOMETRY_MAX.numCols, 24);
   assert.equal(GEOMETRY_MAX.numValues, 16);
 });
 
@@ -329,6 +366,18 @@ await runTest('parseCellId still accepts well-formed 16x16 coordinates', () => {
   // Base-17: 'g' == 16, so RgCg is the bottom-right cell of a 16x16 grid.
   assert.deepEqual(geometry.parseCellId('RgCg'), { cellIndex: 255, row: 15, col: 15 });
   assert.deepEqual(geometry.parseCellId('rGcG'), { cellIndex: 255, row: 15, col: 15 });
+});
+
+await runTest('cell ids above 16 use single base-36 characters', () => {
+  const geometry = CellGeometry.fromShapeSpec('24x24~~Raw');
+  assert.equal(geometry.makeCellId(16, 16), 'RhCh');
+  assert.equal(geometry.makeCellId(23, 23), 'RoCo');
+  assert.deepEqual(geometry.parseCellId('RoCo'), { cellIndex: 575, row: 23, col: 23 });
+  assert.deepEqual(geometry.parseCellId('rHcA'), { cellIndex: 16 * 24 + 9, row: 16, col: 9 });
+  // Ids up to 16 are unchanged from the original base-17 encoding.
+  assert.equal(geometry.makeCellId(15, 9), 'RgCa');
+  // Past the max grid size is not a cell.
+  assert.throws(() => geometry.parseCellId('RpC1'));
 });
 
 await runTest('parseValueId rejects NaN, out-of-range, and trailing garbage (F-02)', () => {

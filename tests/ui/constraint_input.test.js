@@ -1139,7 +1139,41 @@ await runTest('a shape that is not dimensions is refused', () => {
     press(input, 'Enter');
     assert.equal(collection.shaped, null, spec);
     assert.ok(input.validationMessage, spec);
+    assert.notEqual(errorText('shape-input-error'), '', spec);
   }
+});
+
+await runTest('a refused shape is shown inline until it is edited', () => {
+  const { shapeInput: input, collection } = setUpShape();
+  input.value = '17x17';
+  press(input, 'Enter');
+  assert.match(errorText('shape-input-error'), /at most 16x16/);
+
+  // Leaving the input keeps the error, and doesn't use the browser's popup.
+  let reported = false;
+  input.reportValidity = () => { reported = true; };
+  input.dispatch('blur');
+  assert.ok(!reported);
+  assert.notEqual(errorText('shape-input-error'), '');
+
+  input.value = '17x1';
+  input.dispatch('input');
+  assert.equal(errorText('shape-input-error'), '');
+  assert.equal(input.validationMessage, '');
+
+  input.value = '8x8';
+  press(input, 'Enter');
+  assert.equal(collection.shaped.name, '8x8');
+  assert.equal(errorText('shape-input-error'), '');
+});
+
+await runTest('a cleared shape input shows the current shape again', () => {
+  const { shapeInput: input, collection } = setUpShape();
+  collection.setShape(shape('6x6'));
+  input.value = '  ';
+  input.dispatch('blur');
+  assert.equal(input.value, '6x6');
+  assert.equal(collection.shaped.name, '6x6');
 });
 
 await runTest('the value range can be changed, keeping the dimensions and type', () => {
@@ -1151,6 +1185,18 @@ await runTest('the value range can be changed, keeping the dimensions and type',
   collection.setShape(shape('9x9~~Raw'));
   change(maxValue, '8');
   assert.equal(collection.shaped.name, '9x9~8~Raw');
+});
+
+await runTest('a value range with too many values is refused and explained', () => {
+  const { minValue, maxValue, collection } = setUpShape();
+  change(maxValue, '16');
+  assert.equal(collection.shaped.name, '9x9~16');
+
+  // 0-16 is 17 values.
+  change(minValue, '0');
+  assert.equal(collection.shaped.name, '9x9~16');
+  assert.equal(minValue.value, '1');
+  assert.notEqual(errorText('shape-input-error'), '');
 });
 
 await runTest('the highest value can be as low as the grid type allows', () => {
@@ -1180,7 +1226,11 @@ await runTest('a grid type the values are too few for is refused', () => {
   change(gridType, 'Sudoku');
   assert.equal(collection.shaped, twoValues);
   assert.equal(gridType.value, 'Raw');
-  assert.ok(gridType.validationMessage);
+  assert.notEqual(errorText('shape-input-error'), '');
+
+  change(gridType, 'YinYang');
+  assert.equal(collection.shaped.name, '9x9~2~YinYang');
+  assert.equal(errorText('shape-input-error'), '');
 });
 
 await runTest('the var cell size starts as the grid dimensions, unless typed', () => {

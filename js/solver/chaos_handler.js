@@ -253,7 +253,8 @@ export class ChaosConstruction extends SudokuConstraintHandler {
     // than the region size (the maximum number of distance buckets).
     this._scratchRegions0 = new Uint16Array(Math.max(this._numRegions, this._regionSize));
     // Uint8: these hold grid-cell indices / union-find roots only. Grid cells are
-    // capped at 16x16 = 256 (numValues <= 16), so they never exceed 255 — unlike
+    // capped at 16x16 = 256 (chaos needs a Sudoku grid, and Sudoku grids need
+    // numValues >= rows/cols, <= 16), so they never exceed 255 — unlike
     // the region-label var cells, which live above the grid and use Uint16 above.
     this._scratchGridCells0 = new Uint8Array(numGridCells);
     // Hidden-single witnesses, then per-root bucket links (including NO_CELL).

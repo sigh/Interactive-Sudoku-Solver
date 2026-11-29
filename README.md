@@ -10,8 +10,8 @@ It is hosted at <http://sigh.github.io/Interactive-Sudoku-Solver>
 
 - **Sudoku Variants**: Supports a large number of constraints natively, and
   the ability to define custom constraints.
-- **Non-Standard Grids**: Supports any grid size up to 16x16, including
-  non-square grids.
+- **Non-Standard Grids**: Supports Sudoku grids up to 16x16, including
+  non-square grids, and Raw or Yin-Yang grids up to 24x24.
 - **Explore Solution Spaces**: Verifies uniqueness and provides solution
   counts, including estimates for large solution counts.
 - **Scripting**: Provides a JavaScript Sandbox for programmatic puzzle

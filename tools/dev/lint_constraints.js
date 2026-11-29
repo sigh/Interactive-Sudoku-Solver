@@ -38,7 +38,7 @@ import { ensureGlobalEnvironment } from '../../tests/helpers/test_env.js';
 ensureGlobalEnvironment();
 const { fnToBinaryKey, SudokuConstraint, SudokuConstraintBase } = await import('../../js/sudoku_constraint.js' + self.VERSION_PARAM);
 const { SudokuParser } = await import('../../js/sudoku_parser.js' + self.VERSION_PARAM);
-const { CellGeometry } = await import('../../js/cell_geometry.js' + self.VERSION_PARAM);
+const { CellGeometry, GEOMETRY_MAX } = await import('../../js/cell_geometry.js' + self.VERSION_PARAM);
 const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
 const { NFASerializer, SEGMENT_BREAK } = await import('../../js/nfa_builder.js' + self.VERSION_PARAM);
 
@@ -74,13 +74,15 @@ gates on all of them. Hold a known, accepted set of findings at zero noise with
 An input that cannot be parsed or run is an error, not guidance: it is reported
 as \`<file>:1: error: ...\` and always exits non-zero.`;
 
+// A main-grid cell's 1-based position, or null for any other id (var cells
+// included: GEOMETRY_MAX has none).
 const parseGridCell = (cell) => {
-  // Canonical ids are single base-17 characters per axis (CELL_ID_CHAR), so
-  // rows/columns 10-16 are letters: R10C4 serializes as RaC4.
-  const match = /^R([1-9a-g])C([1-9a-g])$/i.exec(cell);
-  return match
-    ? { row: parseInt(match[1], 17), col: parseInt(match[2], 17) }
-    : null;
+  try {
+    const { row, col } = GEOMETRY_MAX.parseCellId(cell);
+    return { row: row + 1, col: col + 1 };
+  } catch {
+    return null;
+  }
 };
 
 const isOrthAdjacent = (a, b) =>
@@ -224,9 +226,9 @@ const enforcedHouseSets = (geometry, hasNoBoxes, regionSize) => {
   // a Raw grid enforces nothing, so nothing an encoding states is redundant.
   if (geometry.gridType !== CellGeometry.SUDOKU_GRID_TYPE) return houses;
   const addHouse = (label, cells) => {
-    // Keys must match the serialized form's base-17 cell ids (RaC4, not R10C4).
+    // Keys must match the serialized cell ids (RaC4, not R10C4).
     houses.set(cells.map(
-      c => `R${c.row.toString(17)}C${c.col.toString(17)}`).sort().join(','), label);
+      c => geometry.makeCellId(c.row - 1, c.col - 1)).sort().join(','), label);
   };
 
   for (let r = 1; r <= geometry.numRows; r++) {

@@ -486,11 +486,22 @@ const puzzlesExtraCells = [
   },
 ];
 
+// Grids larger than 16x16, which must be Raw (Sudoku grids need one value per
+// row, and cells hold at most 16).
+const puzzlesLargeGrids = [
+  {
+    // 21x21, with cell ids past the old 16 limit (up to RlCl).
+    ...PUZZLE_INDEX.get('Samurai Sudoku'),
+    input: '/data/scripts/samurai_sudoku.iss',
+  },
+];
+
 export const solveCollections = [
   { collection: '9x9', puzzles: puzzles9x9 },
   { collection: '16x16', puzzles: puzzles16x16 },
   { collection: 'Small', puzzles: puzzlesSmallSizes },
   { collection: 'Non-square', puzzles: puzzlesNonSquareGrids },
+  { collection: 'Large', puzzles: puzzlesLargeGrids },
   { collection: '0-value', puzzles: puzzles0Indexed },
   { collection: 'Extra Cells', puzzles: puzzlesExtraCells },
 ];

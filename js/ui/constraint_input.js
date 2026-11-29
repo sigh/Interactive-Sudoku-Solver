@@ -175,6 +175,7 @@ ConstraintCategoryInput.Shape = class Shape extends ConstraintCategoryInput {
     this._gridTypeSelect = document.getElementById('grid-type-input');
     this._minSelect = document.getElementById('value-range-min');
     this._maxSelect = document.getElementById('value-range-max');
+    this._shapeErrorElem = document.getElementById('shape-input-error');
     this._varForm = document.forms['var-constraint-input'];
 
     this._setUpGridInput();
@@ -196,7 +197,11 @@ ConstraintCategoryInput.Shape = class Shape extends ConstraintCategoryInput {
     const showDropdown = () => this._dropdown.classList.add('dropdown-open');
     input.addEventListener('focus', showDropdown);
     input.addEventListener('click', showDropdown);
-    input.addEventListener('input', showDropdown);
+    input.addEventListener('input', () => {
+      showDropdown();
+      // An error stays until the text that caused it is edited.
+      this._setShapeError('');
+    });
     input.addEventListener('blur', () => {
       this._hideDropdown();
       this._applyShape();
@@ -280,17 +285,32 @@ ConstraintCategoryInput.Shape = class Shape extends ConstraintCategoryInput {
   }
 
   _applyGridType(gridType) {
-    if (!this._geometry) return;
+    this._trySetShape(() => this._geometry.withGridType(gridType));
+  }
+
+  // Every shape control applies its change through here. A refused shape is
+  // explained in the panel's error notice. Typed text is kept, marked
+  // invalid, so it can be fixed; the selects revert to the current shape.
+  _trySetShape(makeGeometry, { fromText = false } = {}) {
     try {
-      const parsed = this._geometry.withGridType(gridType);
-      this._gridTypeSelect.setCustomValidity('');
-      this.collection.setShape(parsed);
+      this.collection.setShape(makeGeometry());
     } catch (e) {
-      // e.g. too few values for a Sudoku grid.
-      this._gridTypeSelect.value = this._geometry.gridType;
-      this._gridTypeSelect.setCustomValidity(e.toString());
-      this._gridTypeSelect.reportValidity();
+      if (!fromText) this._showShape(this._geometry);
+      this._setShapeError(e.message, { inputInvalid: fromText });
     }
+  }
+
+  _setShapeError(message, { inputInvalid = false } = {}) {
+    this._shapeErrorElem.textContent = message;
+    this._shapeSpecInput.setCustomValidity(inputInvalid ? message : '');
+  }
+
+  // Shows `geometry` in the shape controls, clearing any error.
+  _showShape(geometry) {
+    this._shapeSpecInput.value = geometry.gridDimsStr;
+    this._gridTypeSelect.value = geometry.gridType;
+    this._updateValueRangeDropdowns(geometry);
+    this._setShapeError('');
   }
 
   _setUpValueRangeDropdowns() {
@@ -303,31 +323,23 @@ ConstraintCategoryInput.Shape = class Shape extends ConstraintCategoryInput {
 
   _applyShape() {
     const text = this._shapeSpecInput.value.trim();
-    if (!text) return;
+    // A cleared input goes back to the current shape.
+    if (!text) {
+      this._showShape(this._geometry);
+      return;
+    }
     // Re-entering the current dims is a no-op, so it does not reset the
     // value range.
-    if (this._geometry && text === this._geometry.gridDimsStr) return;
-    try {
-      // The grid type has its own input, so typing dimensions preserves it
-      // unless the spec sets one explicitly.
-      const parsed = CellGeometry.fromShapeSpec(
-        text, this._geometry?.gridType);
-      this._shapeSpecInput.setCustomValidity('');
-      this.collection.setShape(parsed);
-    } catch (e) {
-      this._shapeSpecInput.setCustomValidity(e.toString());
-      this._shapeSpecInput.reportValidity();
-    }
+    if (text === this._geometry.gridDimsStr) return;
+    // The grid type has its own input, so typing dimensions preserves it
+    // unless the spec sets one explicitly.
+    this._trySetShape(
+      () => CellGeometry.fromShapeSpec(text, this._geometry.gridType),
+      { fromText: true });
   }
 
   _applyValueRange(min, max) {
-    if (!this._geometry) return;
-    try {
-      this.collection.setShape(this._geometry.withValueRange(min, max));
-    } catch (e) {
-      // Revert dropdowns to current geometry.
-      this._updateValueRangeDropdowns(this._geometry);
-    }
+    this._trySetShape(() => this._geometry.withValueRange(min, max));
   }
 
   _setSelectOptions(select, values, selected) {
@@ -347,23 +359,21 @@ ConstraintCategoryInput.Shape = class Shape extends ConstraintCategoryInput {
     this._setSelectOptions(this._minSelect, [0, 1], minValue);
 
     // The max options run from the constructor's numValues floor up to
-    // MAX_SIZE.
+    // MAX_NUM_VALUES.
     const maxLow = minValue + CellGeometry.numValuesFloor(
       geometry.numRows, geometry.numCols, geometry.gridType) - 1;
-    const maxHigh = minValue + CellGeometry.MAX_SIZE - 1;
+    const maxHigh = minValue + CellGeometry.MAX_NUM_VALUES - 1;
     this._setSelectOptions(
       this._maxSelect,
       Array.from({ length: maxHigh - maxLow + 1 }, (_, i) => maxLow + i),
       geometry.maxValue());
   }
 
+  // Called with the page's geometry before the panel is shown, so the shape
+  // controls can rely on `_geometry` being set.
   reshape(geometry) {
     this._geometry = geometry;
-    this._shapeSpecInput.value = geometry.gridDimsStr;
-    this._shapeSpecInput.setCustomValidity('');
-    this._gridTypeSelect.value = geometry.gridType;
-    this._gridTypeSelect.setCustomValidity('');
-    this._updateValueRangeDropdowns(geometry);
+    this._showShape(geometry);
     // The size field resets to the new shape's dimensions.
     this._varForm['var-count'].value = '';
     this._updateVarSizeDefault();

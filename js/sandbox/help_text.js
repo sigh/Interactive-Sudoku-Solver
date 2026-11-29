@@ -67,6 +67,8 @@ CELL IDENTIFIERS
   Cells are identified using 'R{row}C{col}' format, with rows and columns
   starting at 1.
   e.g. 'R1C1' is the top-left cell, 'R9C9' is the bottom-right cell in a 9x9 grid
+  Rows and columns above 9 are written as one letter: 10 is 'a', 16 is 'g' and
+  24 is 'o', so the bottom-right cell of a 24x24 grid is 'RoCo'.
 
   The following convenience functions are available for working with cell IDs:
     parseCellId('R3C4')  => { row: 3, col: 4 }
