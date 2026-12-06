@@ -116,32 +116,39 @@ const makeCellId = (rowOrCell, col) => {
 
 // Resolve a lenient shape argument to a CellGeometry:
 //   - a grid size: cellGeometry(9) => 9x9, cellGeometry(6, 9) => 6 rows x 9 cols
+//     with an optional gridType: cellGeometry(17, 17, 'Raw')
 //   - a CellGeometry                       (returned as-is)
-//   - a shape spec string, e.g. '6x6'
+//   - a shape spec string, e.g. '6x6' or '17x17~~Raw'
 //   - a Shape constraint (or any object carrying a shapeSpec)
 //   - nothing                           (the default grid)
-const cellGeometry = (geometrySource, numCols) => {
+const cellGeometry = (geometrySource, numCols, gridType) => {
   if (typeof geometrySource === 'number') {
-    const geometry = CellGeometry.fromGridSize(geometrySource, numCols);
-    if (!geometry) {
-      throw new Error(`Invalid grid size: ${geometrySource}x${numCols ?? geometrySource}`);
-    }
-    return geometry;
+    return new CellGeometry(
+      geometrySource, numCols ?? geometrySource, null, 0, gridType);
   }
-  if (geometrySource && typeof geometrySource.cellGraph === 'function') return geometrySource;
+  if (geometrySource && typeof geometrySource.cellGraph === 'function') {
+    return geometrySource;
+  }
   const spec = typeof geometrySource === 'string' ? geometrySource
-    : geometrySource && typeof geometrySource === 'object' ? geometrySource.shapeSpec ?? null
-      : null;
+    : geometrySource?.shapeSpec ?? null;
   // Nothing (or an object with no shapeSpec) means the default grid.
-  return spec ? CellGeometry.fromShapeSpec(spec) : CellGeometry.newDefault();
+  return spec
+    ? CellGeometry.fromShapeSpec(spec, gridType)
+    : CellGeometry.newDefault();
 };
 
 // A cell-id view over a geometry's CellGraph. The underlying graph works in
 // integer indices; this exposes the sandbox-useful operations in 'RxCy' terms.
 class SandboxCellGraph {
-  constructor(geometry) {
+  constructor(geometry, geometryError = null) {
     this._geometry = geometry;
+    this._geometryError = geometryError;
     this._graph = geometry.cellGraph();
+  }
+
+  _requireGeometry() {
+    if (this._geometryError) throw this._geometryError;
+    return this._geometry;
   }
 
   _index(cellId) {
@@ -156,7 +163,7 @@ class SandboxCellGraph {
   makeCellIdFromIndex(cellIndex) { return this._cell(cellIndex); }
 
   // The underlying grid CellGeometry
-  gridGeometry() { return this._geometry; }
+  gridGeometry() { return this._requireGeometry(); }
 
   // Every cell of the main grid, row-major, excluding var cells.
   cells() {
@@ -229,7 +236,7 @@ class SandboxCellGraph {
     return Array.from({ length: this._geometry.numCols }, (_, i) => this.column(i + 1));
   }
   boxes(size = null) {
-    return SudokuConstraintBase.boxRegions(this._geometry, size)
+    return SudokuConstraintBase.boxRegions(this._requireGeometry(), size)
       .map(region => region.map(index => this._cell(index)));
   }
   rowsColumnsBoxes(size = null) {
@@ -289,7 +296,7 @@ class SandboxCellGraph {
 // grid cell it shadows.
 class SandboxOverlay extends SandboxCellGraph {
   constructor(parent, prefix, gridCells) {
-    super(parent._geometry);
+    super(parent._geometry, parent._geometryError);
 
     // Everything is indexed by position: the nth grid cell and nth var cell are a
     // pair. Two arrays (pos -> cell) and two maps (cell -> pos) give O(1) both ways.
@@ -367,10 +374,19 @@ class SandboxOverlay extends SandboxCellGraph {
   }
 }
 
-// A SandboxCellGraph for a geometry. The argument is passed through cellGeometry(), so
-// it accepts a shape spec, Shape constraint, CellGeometry, or nothing for the default.
-const cellGraph = (geometryLike, numCols) =>
-  new SandboxCellGraph(cellGeometry(geometryLike, numCols));
+// A SandboxCellGraph for a geometry. Arguments are passed through cellGeometry().
+// Bare dimensions that aren't valid as a Sudoku grid (e.g. 17x17 up to 24x24)
+// still build a topology-only graph; geometry/rule methods (gridGeometry(),
+// boxes(), box(), rowsColumnsBoxes()) throw until a grid type is specified.
+const cellGraph = (geometryLike, numCols, gridType) => {
+  try {
+    return new SandboxCellGraph(cellGeometry(geometryLike, numCols, gridType));
+  } catch (e) {
+    if (gridType !== undefined) throw e;
+    return new SandboxCellGraph(
+      cellGeometry(geometryLike, numCols, CellGeometry.RAW_GRID_TYPE), e);
+  }
+};
 
 const parseConstraint = (str) => {
   const parsed = SudokuParser.parseString(str);

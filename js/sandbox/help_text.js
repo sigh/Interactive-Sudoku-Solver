@@ -81,10 +81,12 @@ CELL GEOMETRY
   The cell geometry is configured by the Shape and Var constraints.
 
     cellGeometry('6x6')  => CellGeometry. Also accepts a grid size (cellGeometry(9),
-                            cellGeometry(6, 9) = rows x cols), a Shape constraint, a
-                            CellGeometry, or nothing for the default grid.
-    cellGraph('6x6')     => cell graph for the geometry (same argument as cellGeometry()).
-                            Most methods work in cell ids:
+                            cellGeometry(6, 9) = rows x cols, or cellGeometry(17, 17, 'Raw')),
+                            a Shape constraint, a CellGeometry, or nothing for default.
+    cellGraph('6x6')     => cell graph for the geometry (same arguments as cellGeometry()).
+                            Bare dimensions above 16x16 (up to 24x24) work for graph
+                            and overlay operations; pass a grid type for gridGeometry()
+                            or boxes(). Most methods work in cell ids:
       .gridGeometry()          the underlying CellGeometry (numRows, numValues, ...)
       .cells()                 all cells of the main grid
       .neighbours(cell)        orthogonally-adjacent in-grid cells

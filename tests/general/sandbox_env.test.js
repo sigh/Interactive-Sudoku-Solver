@@ -358,12 +358,79 @@ await runTest('cellGeometry accepts a numeric grid size', () => {
   assert.deepEqual([square.numRows, square.numCols], [6, 6]);
   const rect = cellGeometry(6, 9);   // rows x cols
   assert.deepEqual([rect.numRows, rect.numCols], [6, 9]);
-  assert.throws(() => cellGeometry(0), /Invalid grid size/);
+  assert.throws(() => cellGeometry(0), /Invalid dimensions/);
+  assert.throws(() => cellGeometry(17), /at most 16x16/);
+  assert.throws(() => cellGeometry(17, 17), /at most 16x16/);
+  assert.throws(() => cellGeometry(25, 25, 'Raw'), /at most 24x24/);
+});
+
+await runTest('cellGeometry accepts a gridType as third argument', () => {
+  const rawRect = cellGeometry(17, 20, 'Raw');
+  assert.deepEqual([rawRect.numRows, rawRect.numCols, rawRect.gridType], [17, 20, 'Raw']);
+  const yinYang = cellGeometry(20, 20, 'YinYang');
+  assert.deepEqual([yinYang.numRows, yinYang.numCols, yinYang.gridType], [20, 20, 'YinYang']);
+  assert.throws(() => cellGeometry(17, 17, 'BadType'), /Invalid grid type/);
 });
 
 await runTest('cellGraph accepts a numeric grid size too', () => {
   assert.equal(cellGraph(4).cells().length, 16);
   assert.deepEqual(cellGraph(6, 9).block('R1C1', 1, 9).length, 9);
+});
+
+await runTest('cellGraph supports bare dimensions above 16x16 for topology and overlays', () => {
+  for (const g of [cellGraph(17), cellGraph(17, 17), cellGraph('17x17')]) {
+    assert.equal(g.cells().length, 289);
+    assert.equal(g.cells().at(-1), 'RhCh');
+    assert.deepEqual(g.neighbours('RhCh'), ['RhCg', 'RgCh']);
+    assert.equal(g.step('R1C1', 16, 16), 'RhCh');
+    assert.equal(g.row(17).length, 17);
+    assert.equal(g.column(17).length, 17);
+    assert.equal(g.rows().length, 17);
+    assert.equal(g.columns().length, 17);
+    assert.equal(g.block('R1C1', 3, 3).length, 9);
+    assert.equal(g.connected(['RgCh', 'RhCh']), true);
+    assert.ok(g.makeReplicate(new SANDBOX_GLOBALS.Given('R1C1', 1)));
+
+    const overlay = g.makeOverlay('VL');
+    assert.equal(overlay.cells().length, 289);
+    assert.equal(overlay.at('RhCh'), 'VL289');
+    assert.equal(overlay.gridAt('VL289'), 'RhCh');
+    assert.deepEqual(overlay.toVar('loop').args, ['L', 'loop', '17x17']);
+
+    // Rule/geometry-dependent methods throw until a grid type is specified.
+    assert.throws(() => g.gridGeometry(), /at most 16x16/);
+    assert.throws(() => g.boxes(), /at most 16x16/);
+    assert.throws(() => g.box(1), /at most 16x16/);
+    assert.throws(() => g.rowsColumnsBoxes(), /at most 16x16/);
+    assert.throws(() => overlay.gridGeometry(), /at most 16x16/);
+    assert.throws(() => overlay.boxes(), /at most 16x16/);
+    assert.throws(() => overlay.box(1), /at most 16x16/);
+    assert.throws(() => overlay.rowsColumnsBoxes(), /at most 16x16/);
+  }
+
+  const rect = cellGraph(17, 20);
+  assert.equal(rect.cells().length, 340);
+  assert.equal(rect.rows().length, 17);
+  assert.equal(rect.columns().length, 20);
+});
+
+await runTest('cellGraph with explicit gridType above 16x16 exposes full geometry', () => {
+  for (const g of [cellGraph(17, 17, 'Raw'), cellGraph('17x17~~Raw')]) {
+    assert.equal(g.gridGeometry().gridType, 'Raw');
+    assert.equal(g.gridGeometry().numRows, 17);
+    assert.deepEqual(g.boxes(), []);
+    assert.equal(g.box(1), null);
+    assert.equal(g.rowsColumnsBoxes().length, 34);
+  }
+});
+
+await runTest('cellGraph still rejects invalid or explicit-Sudoku specs immediately', () => {
+  assert.throws(() => cellGraph(0), /Invalid dimensions/);
+  assert.throws(() => cellGraph(25), /at most 24x24/);
+  assert.throws(() => cellGraph('25x25'), /at most 24x24/);
+  assert.throws(() => cellGraph('17x17~~Sudoku'), /at most 16x16/);
+  assert.throws(() => cellGraph(17, 17, 'Sudoku'), /at most 16x16/);
+  assert.throws(() => cellGraph(17, 17, 'BadType'), /Invalid grid type/);
 });
 
 // ============================================================================
