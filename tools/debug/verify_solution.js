@@ -157,7 +157,7 @@ export const main = async (argv) => {
   internal.run(mode, () => { count++; });
 
   console.log(`Puzzle: ${puzzle.name}`);
-  console.log(`Solution: ${args.solution}`);
+  console.log(`Solution: (${args.solution.length} chars)`);
   console.log(`Backtracks: ${internal.counters.backtracks}${maxBacktracks === null ? ' (uncapped)' : ` (cap ${maxBacktracks})`}`);
   const exhausted = internal.state === internal.constructor.STATE_EXHAUSTED;
   const capped = count === 0 && maxBacktracks !== null && !exhausted &&

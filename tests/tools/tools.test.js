@@ -104,6 +104,8 @@ await runTest('verify_solution.js rejects a wrong solution with the default cap'
   assert.match(thrown?.message ?? '', /rejected/);
   assert.match(stdout, /Backtracks: \d+ \(cap 1\)/);
   assert.match(stdout, /Result: REJECTED/);
+  assert.doesNotMatch(stdout, new RegExp(wrong));
+  assert.match(stdout, new RegExp(`Solution: \\(${wrong.length} chars\\)`));
 });
 
 await runTest('verify_solution.js rejects a wrong solution with an explicit cap', async () => {
