@@ -107,4 +107,16 @@ await runTest('skips caps that do not tighten the handler', () => {
   assert.equal(capForCountDistinct(geometry, 0, regionCellsFor(geometry, cells)), null);
 });
 
+// On a 0-based grid (values 0..numValues-1), the highest representable value
+// is numValues + valueOffset = numValues - 1, so a cap at that value does not
+// tighten the control cell either.
+await runTest('skips no-op caps on 0-based grids', () => {
+  const geometry = CellGeometry.fromShapeSpec('4x4~0-3');
+  geometry.addVarCellsForConstraints([new SudokuConstraint.ChaosConstruction()]);
+  // Corner cell 0 is enclosed by 1 and 4: 4 counted cells, reduction 1 => maxDistinct = 3,
+  // which equals the maximum value on 0..3.
+  const blob = [0, 1, 4, 5];
+  assert.equal(capForCountDistinct(geometry, 15, regionCellsFor(geometry, blob)), null);
+});
+
 logSuiteComplete();

@@ -341,10 +341,10 @@ export class SudokuConstraintOptimizer {
       if (reduction === 0) continue;
 
       // The control cell's value is the distinct count, so cap it at the reduced
-      // maximum. Skip when the handler's own bound (min(numCounted, numValues))
+      // maximum. Skip when the handler's own bound (min(numCounted, numValues + valueOffset))
       // is already at least this tight.
       const maxDistinct = numCounted - reduction;
-      if (maxDistinct >= geometry.numValues) continue;
+      if (maxDistinct >= geometry.numValues + geometry.valueOffset) continue;
       // Keep only the lowest maxDistinct count-bits; count k occupies value bit
       // k - offset - 1, matching the handler's own range encoding.
       const keepMask = (1 << (maxDistinct - geometry.valueOffset)) - 1;

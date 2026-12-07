@@ -715,6 +715,18 @@ await runTest('ChaosConstruction produces handler, extra cells, and box handlers
   assert.equal(countHandlers(handlers, 'AllDifferent'), 12);
 });
 
+await runTest('ChaosConstruction rejects region count exceeding number of values', () => {
+  const constraint = new SudokuConstraint.Container([
+    new SudokuConstraint.Shape('6x6'),
+    new SudokuConstraint.RegionSize(4),
+    new SudokuConstraint.ChaosConstruction(),
+  ]);
+
+  assert.throws(
+    () => buildHandlers(constraint),
+    /region count cannot exceed the number of values/);
+});
+
 await runTest('ChaosArrow produces ChaosArrow handler', () => {
   const constraint = new SudokuConstraint.Container([
     new SudokuConstraint.Shape('4x4'),
@@ -866,14 +878,15 @@ await runTest('ChaosConstruction optimizer links adjacent equal CC cells only', 
 });
 
 await runTest('ChaosConstruction accepts explicit region size smaller than numValues', () => {
-  // regionSize=2 on 4x4: 16 cells / 2 = 8 regions, numValues=4 > regionSize=2 — valid.
+  // regionSize=3 on 3x4: 12 cells / 3 = 4 regions <= numValues=4, regionSize=3 < numValues=4 — valid.
   const constraint = new SudokuConstraint.Container([
-    new SudokuConstraint.Shape('4x4'),
-    new SudokuConstraint.RegionSize(2),
+    new SudokuConstraint.Shape('3x4'),
+    new SudokuConstraint.RegionSize(3),
     new SudokuConstraint.ChaosConstruction(),
   ]);
 
   assert.doesNotThrow(() => buildHandlers(constraint));
+  assert.ok(SudokuBuilder.build(constraint).nthSolution(0));
 });
 
 await runTest('ChaosConstruction accepts numValues greater than region size', () => {

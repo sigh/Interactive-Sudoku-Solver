@@ -412,18 +412,7 @@ export class SudokuBuilder {
         case 'ChaosConstruction':
           {
             const regionSize = spec.regionSize;
-            if (regionSize < 2) {
-              throw new InvalidConstraintError(
-                'Chaos Construction requires a region size of at least 2.');
-            }
-            if (geometry.numGridCells % regionSize !== 0) {
-              throw new InvalidConstraintError(
-                'Chaos Construction requires grid cell count to be divisible by region size.');
-            }
-            if (regionSize > geometry.numValues) {
-              throw new InvalidConstraintError(
-                'Chaos Construction region size cannot exceed the number of values.');
-            }
+            ChaosHandlerModule.ChaosConstruction.validateRegionSize(geometry, regionSize);
             const regionCells = geometry.varCellsForGroup('CC');
             if (!regionCells || regionCells.length !== geometry.numGridCells) {
               throw new InvalidConstraintError(

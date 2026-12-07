@@ -160,6 +160,28 @@ export class ChaosConstruction extends SudokuConstraintHandler {
     return insertionSortInts(bestCells);
   }
 
+  static validateRegionSize(geometry, regionSize) {
+    if (regionSize < 2) {
+      throw new InvalidConstraintError(
+        'Chaos Construction requires a region size of at least 2.');
+    }
+    if (geometry.numGridCells % regionSize !== 0) {
+      throw new InvalidConstraintError(
+        'Chaos Construction requires grid cell count to be divisible by region size.');
+    }
+    // A region is a house of regionSize distinct values. (This also keeps the
+    // packed per-region fixed count within its 5 bits.)
+    if (regionSize > geometry.numValues) {
+      throw new InvalidConstraintError(
+        'Chaos Construction region size cannot exceed the number of values.');
+    }
+    // Region labels reuse the normal value bitmask representation.
+    if (geometry.numGridCells / regionSize > geometry.numValues) {
+      throw new InvalidConstraintError(
+        'Chaos Construction region count cannot exceed the number of values.');
+    }
+  }
+
   _configureShape(geometry) {
     if (this._numGridCells !== geometry.numGridCells
       || this._regionCellOffset < geometry.numGridCells
@@ -167,18 +189,8 @@ export class ChaosConstruction extends SudokuConstraintHandler {
       throw new InvalidConstraintError(
         'ChaosConstruction requires one region cell for every grid cell.');
     }
-    if (geometry.numGridCells % this._regionSize !== 0) {
-      throw new InvalidConstraintError(
-        'ChaosConstruction requires grid cell count to be divisible by region size.');
-    }
-    // A region is a house of regionSize distinct values. (This also keeps the
-    // packed per-region fixed count within its 5 bits.)
-    if (this._regionSize > geometry.numValues) {
-      throw new InvalidConstraintError(
-        'ChaosConstruction region size cannot exceed the number of values.');
-    }
+    ChaosConstruction.validateRegionSize(geometry, this._regionSize);
     this._numRegions = geometry.numGridCells / this._regionSize;
-    // Region labels reuse the normal value bitmask representation.
     this._regionMask = (1 << this._numRegions) - 1;
     this._numValues = geometry.numValues;
     this._effectiveValueMask &= (1 << this._numValues) - 1;
@@ -1156,7 +1168,7 @@ export class ChaosArrow extends SudokuConstraintHandler {
     this._offset += geometry.valueOffset;
     const maxArmCells = this._regionArms.reduce((sum, arm) => sum + arm.length, 0)
       - this._duplicateStartCount;
-    const maxLength = Math.min(geometry.numValues + this._offset, maxArmCells);
+    const maxLength = Math.min(geometry.numValues + this._offset, maxArmCells, this._regionSize);
     if (maxLength - this._offset < 1) return false;
 
     const graph = geometry.cellGraph();
@@ -1171,6 +1183,10 @@ export class ChaosArrow extends SudokuConstraintHandler {
     const armCells = new Set();
     for (const arm of this._regionRunArms) {
       for (let i = 0; i < arm.length; i++) armCells.add(arm[i]);
+    }
+    if (armCells.size !== maxArmCells) {
+      throw new InvalidConstraintError(
+        'ChaosArrow arms must not share cells other than the start cell.');
     }
     const offArmRegionCells = [];
     for (let i = 0; i < geometry.numGridCells; i++) {
@@ -1222,7 +1238,7 @@ export class ChaosArrow extends SudokuConstraintHandler {
     }
   }
 
-  _updateMultiArmRunSupport(controlMask, regionBit) {
+  _updateMultiArmRunSupport(controlMask, regionBit, maxControlLength) {
     // For multi-arm arrows, the control is the total run length across all
     // arms, with the shared start cell counted once.
     let totalMin = 0;
@@ -1237,7 +1253,9 @@ export class ChaosArrow extends SudokuConstraintHandler {
 
     totalMin -= this._duplicateStartCount;
     totalMax -= this._duplicateStartCount;
-    const totalRangeMask = (1 << totalMax) - (1 << (totalMin - 1));
+    if (totalMin > maxControlLength) return;
+    const totalRangeMask =
+      (1 << Math.min(totalMax, maxControlLength)) - (1 << (totalMin - 1));
     const supportedControlMask = controlMask & totalRangeMask;
     if (!supportedControlMask) return;
     this._supportedControlMask |= supportedControlMask;
@@ -1254,7 +1272,8 @@ export class ChaosArrow extends SudokuConstraintHandler {
         lengths ^= lengthBit;
         const length = LookupTables.toValue(lengthBit);
         const minControl = otherMin + length;
-        const maxControl = otherMax + length;
+        if (minControl > maxControlLength) break;
+        const maxControl = Math.min(otherMax + length, maxControlLength);
         const rangeMask = (1 << maxControl) - (1 << (minControl - 1));
         if (controlMask & rangeMask) {
           runSupportMasks[length - 1] |= regionBit;
@@ -1303,7 +1322,7 @@ export class ChaosArrow extends SudokuConstraintHandler {
       if (this._regionArms.length === 1) {
         this._updateSingleArmRunSupport(controlMask, regionBit);
       } else {
-        this._updateMultiArmRunSupport(controlMask, regionBit);
+        this._updateMultiArmRunSupport(controlMask, regionBit, maxControlLength);
       }
     }
   }
@@ -1460,6 +1479,7 @@ export class ChaosCount extends SudokuConstraintHandler {
     this._regionShardState = null;
     this._firstCellEnclosed = false;
     this._firstCellNeighbors = null;  // its neighbours, as region-lane cells
+    this._maxCount = 0;
     this._offset = +offset;
     if (this._offset !== 0 && this._offset !== 1) {
       throw new InvalidConstraintError('ChaosCount offset must be 0 or 1.');
@@ -1473,6 +1493,7 @@ export class ChaosCount extends SudokuConstraintHandler {
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     this._offset += geometry.valueOffset;
     const maxCount = Math.min(geometry.numValues + this._offset, this._regionCells.length);
+    this._maxCount = maxCount;
 
     const regionRunCells = this._regionRunCells;
     const graph = geometry.cellGraph();
@@ -1517,6 +1538,7 @@ export class ChaosCount extends SudokuConstraintHandler {
     let regionValues = firstRegionMask;
     const numRegionCells = regionCells.length;
     const offset = this._offset;
+    const maxControlCount = this._maxCount;
     const internalControlMask = toInternalMask(controlMask, offset);
     // Union of the regions a neighbour is already fixed to (singleton masks), so
     // the per-region connectivity check below is a single bit test.
@@ -1543,6 +1565,10 @@ export class ChaosCount extends SudokuConstraintHandler {
         if (regionMask & regionBit) maxCount++;
       }
 
+      if (minCount > maxControlCount) continue;
+      // Clamp to maxControlCount + 1: keeps shifts within range and places
+      // maxCount - 1 above internalControlMask when true maxCount exceeds it.
+      maxCount = Math.min(maxCount, maxControlCount + 1);
       let countMask = internalControlMask & ((1 << maxCount) - (1 << (minCount - 1)));
 
       // Connectivity: an enclosed first cell needs a same-region neighbour.
