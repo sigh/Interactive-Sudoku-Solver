@@ -437,17 +437,18 @@ if no viable component exists: return false
 ### 7.3 Value-aware component pruning
 
 A shard reachable by size may still be unplaceable because the region is also a
-value-house: the shards filling it must hold `s` *distinct* fixed values. For a
-candidate shard, we check whether some conflict-free selection of component
-shards (no two sharing a fixed value, none clashing with the core's fixed values)
-can reach size `s` while including it.
+value-house: the shards filling it must hold `s` *distinct* fixed values. Shards
+conflicting with the fixed core's values were already eliminated by Rule A (§6.3),
+so we only check whether some selection of component shards compatible with a
+candidate shard `u` can reach size `s`.
 
 ```text
-function pruneValueInfeasibleShards(component, base):
+function pruneValueInfeasibleShards(component, baseSize):
+    if total weight of fixed-value shards in component ≤ size(component) − s:
+        return                                      # no shard can be pruned
     for each shard u in component that fixes some value:
-        feasible ← size(base)
+        feasible ← baseSize
         for each shard w in component:
-            if fixedValueMask[w] conflicts base's values: continue
             if w ≠ u and fixedValueMask[w] conflicts fixedValueMask[u]: continue
             feasible ← feasible + size[w]
             if feasible ≥ s: break

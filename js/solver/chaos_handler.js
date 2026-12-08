@@ -411,12 +411,14 @@ export class ChaosConstruction extends SudokuConstraintHandler {
     // shards take the root branch only, so they cost nothing here.
     for (let cell = 0; cell < this._numGridCells; cell++) {
       let root = grid[shardOffset + cell];
-      shardSizes[cell] = 0;
+      const cellValues = grid[cell];
       if (cell === root) {
-        shardValueMasks[root] = 0;
-        shardFixedValueMasks[root] = 0;
-        nextCells[root] = NO_CELL;
+        shardSizes[cell] = 1;
+        shardValueMasks[cell] = cellValues;
+        shardFixedValueMasks[cell] = !(cellValues & (cellValues - 1)) ? cellValues : 0;
+        nextCells[cell] = NO_CELL;
       } else {
+        shardSizes[cell] = 0;
         root = grid[shardOffset + root];
         grid[shardOffset + cell] = root;
         nextCells[cell] = nextCells[root];
@@ -440,16 +442,16 @@ export class ChaosConstruction extends SudokuConstraintHandler {
             constrainedRoots[constrainedCount++] = root;
           }
         }
-      }
-      const shardSize = shardSizes[root] + 1;
-      if (shardSize > this._regionSize) return false;
-      shardSizes[root] = shardSize;
 
-      const cellValues = grid[cell];
-      shardValueMasks[root] |= cellValues;
-      if (cellValues && !(cellValues & (cellValues - 1))) {
-        if (shardFixedValueMasks[root] & cellValues) return false;
-        shardFixedValueMasks[root] |= cellValues;
+        const shardSize = shardSizes[root] + 1;
+        if (shardSize > this._regionSize) return false;
+        shardSizes[root] = shardSize;
+
+        shardValueMasks[root] |= cellValues;
+        if (cellValues && !(cellValues & (cellValues - 1))) {
+          if (shardFixedValueMasks[root] & cellValues) return false;
+          shardFixedValueMasks[root] |= cellValues;
+        }
       }
     }
 
@@ -582,25 +584,32 @@ export class ChaosConstruction extends SudokuConstraintHandler {
   // Removes shards from the component that cannot fit in any valid size-s selection
   // with distinct fixed values; returns the remaining cell weight.
   _pruneValueInfeasibleShards(
-    shards, regionBit, componentRootCount, componentSize, baseSize, baseFixedValueMask) {
+    shards, regionBit, componentRootCount, componentSize, baseSize) {
     const shardMasks = shards.masks;
     const stack = this._scratchGridCells0;
     const shardSizes = shards.sizes;
     const shardFixedValueMasks = shards.fixedValueMasks;
     const regionSize = this._regionSize;
-    let remainingComponentSize = componentSize;
+    const maxConflictSize = componentSize - regionSize;
 
+    // Fast exit: even dropping every fixed-value shard leaves >= regionSize cells.
+    let fixedWeight = 0;
+    for (let i = 0; i < componentRootCount; i++) {
+      const root = stack[i];
+      if (shardFixedValueMasks[root]) fixedWeight += shardSizes[root];
+    }
+    if (fixedWeight <= maxConflictSize) return componentSize;
+
+    let remainingComponentSize = componentSize;
     for (let i = 0; i < componentRootCount; i++) {
       const root = stack[i];
       const rootFixedValueMask = shardFixedValueMasks[root];
-      if (!(baseFixedValueMask | rootFixedValueMask)) continue;
+      if (!rootFixedValueMask) continue;
 
       let compatibleSize = baseSize;
       for (let j = 0; j < componentRootCount; j++) {
         const componentRoot = stack[j];
-        const componentFixedValueMask = shardFixedValueMasks[componentRoot];
-        if (componentFixedValueMask & baseFixedValueMask) continue;
-        if (componentRoot !== root && (componentFixedValueMask & rootFixedValueMask)) continue;
+        if (componentRoot !== root && (shardFixedValueMasks[componentRoot] & rootFixedValueMask)) continue;
         compatibleSize += shardSizes[componentRoot];
         if (compatibleSize >= regionSize) break;
       }
@@ -625,16 +634,21 @@ export class ChaosConstruction extends SudokuConstraintHandler {
     const stack = this._scratchGridCells0;
     const shardSizes = shards.sizes;
     const nextCells = shards.nextCells;
+    const fixedSizeByRegion = this._regions.fixedSize;
+    const firstFixedRootByRegion = this._regions.firstFixedRoot;
     const regionSize = this._regionSize;
 
     let regionValues = checkRegionsMask;
     while (regionValues) {
       const regionBit = regionValues & -regionValues;
       regionValues ^= regionBit;
+      const region = 31 - Math.clz32(regionBit);
+      let remainingFixed = fixedSizeByRegion[region];
+      if (!remainingFixed) continue;
       const visitId = this._nextVisitId();
       let forcedCount = 0;
 
-      for (let startRoot = 0; startRoot < numGridCells; startRoot++) {
+      for (let startRoot = firstFixedRootByRegion[region]; startRoot < numGridCells; startRoot++) {
         if (!shardSizes[startRoot]
           || visitMarks[startRoot] === visitId
           || shardMasks[startRoot] !== regionBit) {
@@ -682,11 +696,12 @@ export class ChaosConstruction extends SudokuConstraintHandler {
           }
         }
 
-        if (componentSize >= regionSize) continue;
-        if (!doorCount) return false;
-        if (doorCount !== 1) continue;
-
-        stack[numGridCells - ++forcedCount] = doorRoot;
+        remainingFixed -= componentSize;
+        if (componentSize < regionSize) {
+          if (!doorCount) return false;
+          if (doorCount === 1) stack[numGridCells - ++forcedCount] = doorRoot;
+        }
+        if (!remainingFixed) break;
       }
 
       for (let i = 0; i < forcedCount; i++) {
@@ -806,7 +821,6 @@ export class ChaosConstruction extends SudokuConstraintHandler {
     const shardSizes = shards.sizes;
     const shardMasks = shards.masks;
     const regionScanData = regions.scanData;
-    const fixedValueMasks = regions.fixedValueMasks;
     const firstFixedRootByRegion = regions.firstFixedRoot;
     const fixedSizeByRegion = regions.fixedSize;
     const visitMarks = this._visitMarks;
@@ -827,8 +841,9 @@ export class ChaosConstruction extends SudokuConstraintHandler {
       const regionBit = 1 << region;
       if (!(dirtyRegionsMask & regionBit)) continue;
 
-      grid[this._possibleCountCacheOffset + region] =
-        regionScanData[region] & REGION_POSSIBLE_COUNT_MASK;
+      const scanData = regionScanData[region];
+      const possibleCount = scanData & REGION_POSSIBLE_COUNT_MASK;
+      grid[this._possibleCountCacheOffset + region] = possibleCount;
       const visitId = this._nextVisitId();
       // Fixed weight reflects both the scan and any shards fixed earlier in this
       // pass; the seed root is a shard currently fixed to the region.
@@ -842,19 +857,22 @@ export class ChaosConstruction extends SudokuConstraintHandler {
           grid, shards, regionBit, fixedSize, fixedRoot, visitId);
         if (componentSize < regionSize) return false;
         const componentRootCount = this._scratchGridCells0Size;
-        const fixedValueMask = fixedValueMasks[region];
         let remainingComponentSize = componentSize;
 
-        for (let root = 0; root < numGridCells; root++) {
-          if (!shardSizes[root] || !(shardMasks[root] & regionBit)) continue;
-          if (visitMarks[root] !== visitId) {
-            this._dropShardRegion(shardMasks, root, regionBit);
+        const scanFixedCount =
+          (scanData >>> REGION_FIXED_COUNT_SHIFT) & REGION_FIXED_COUNT_MASK;
+        if (componentSize < scanFixedCount + possibleCount) {
+          for (let root = 0; root < numGridCells; root++) {
+            if (!shardSizes[root] || !(shardMasks[root] & regionBit)) continue;
+            if (visitMarks[root] !== visitId) {
+              this._dropShardRegion(shardMasks, root, regionBit);
+            }
           }
         }
 
         if (remainingComponentSize > regionSize) {
           remainingComponentSize = this._pruneValueInfeasibleShards(
-            shards, regionBit, componentRootCount, componentSize, fixedSize, fixedValueMask);
+            shards, regionBit, componentRootCount, componentSize, fixedSize);
         }
 
         if (remainingComponentSize < regionSize) return false;
@@ -869,6 +887,7 @@ export class ChaosConstruction extends SudokuConstraintHandler {
         // With no fixed shard, do not choose among viable components. Only
         // reject or prune components that cannot host a full region.
         let hasViableComponent = false;
+        let visitedWeight = 0;
 
         for (let startRoot = 0; startRoot < numGridCells; startRoot++) {
           if (!shardSizes[startRoot]) continue;
@@ -877,12 +896,13 @@ export class ChaosConstruction extends SudokuConstraintHandler {
 
           const componentSize = this._collectShardComponent(
             grid, shards, startRoot, regionBit, visitId);
+          visitedWeight += componentSize;
           const componentRootCount = this._scratchGridCells0Size;
 
           let remainingComponentSize = componentSize;
           if (remainingComponentSize >= regionSize) {
             remainingComponentSize = this._pruneValueInfeasibleShards(
-              shards, regionBit, componentRootCount, componentSize, 0, 0);
+              shards, regionBit, componentRootCount, componentSize, 0);
           }
 
           if (remainingComponentSize >= regionSize) {
@@ -895,6 +915,7 @@ export class ChaosConstruction extends SudokuConstraintHandler {
               }
             }
           }
+          if (visitedWeight === possibleCount) break;
         }
 
         if (!hasViableComponent) return false;
@@ -908,7 +929,7 @@ export class ChaosConstruction extends SudokuConstraintHandler {
       // A bottleneck needs a door plus at least one cell beyond it (two free
       // cells). With zero or one free cell the connectivity traversal already
       // decides the region, so skip the check even for dirty labels.
-      if (fixedCount + 2 > regionSize) {
+      if (!fixedSizeByRegion[region] || fixedCount + 2 > regionSize) {
         bottleneckRegionsMask &= ~(1 << region);
       } else if ((fixedCount << 1) >= regionSize) {
         // Dirty labels always run; clean labels wait until regions are half-fixed.
@@ -1531,10 +1552,11 @@ export class ChaosCount extends SudokuConstraintHandler {
     const regionCells = this._regionCells;
     const firstRegionCell = regionCells[0];
     const firstRegionMask = grid[firstRegionCell];
-    let supportedControlMask = 0;
+    let supportedInternalControlMask = 0;
     let supportedFirstRegionMask = 0;
     const supportedRegionCellMasks = this._scratchRegionCells0;
-    supportedRegionCellMasks.fill(0);
+    let regionCellSupportInitialized = false;
+    let allRegionCellsSupported = false;
     let regionValues = firstRegionMask;
     const numRegionCells = regionCells.length;
     const offset = this._offset;
@@ -1577,12 +1599,21 @@ export class ChaosCount extends SudokuConstraintHandler {
       }
 
       if (!countMask) continue;
-      supportedControlMask |= toControlMask(countMask, offset);
+      supportedInternalControlMask |= countMask;
       supportedFirstRegionMask |= regionBit;
+      if (allRegionCellsSupported) continue;
       // Drop the lowest supported count (== minCount) to learn if an optional
       // cell may match, and the highest (== maxCount) to learn if one may not.
       const includeCountMask = countMask & ~(1 << (minCount - 1));
       const excludeCountMask = countMask & ~(1 << (maxCount - 1));
+      if (includeCountMask && excludeCountMask) {
+        allRegionCellsSupported = true;
+        continue;
+      }
+      if (!regionCellSupportInitialized) {
+        supportedRegionCellMasks.fill(0);
+        regionCellSupportInitialized = true;
+      }
 
       for (let i = 1; i < numRegionCells; i++) {
         const regionCell = regionCells[i];
@@ -1596,6 +1627,7 @@ export class ChaosCount extends SudokuConstraintHandler {
       }
     }
 
+    const supportedControlMask = toControlMask(supportedInternalControlMask, offset);
     if (!supportedControlMask) return false;
     if (supportedControlMask !== controlMask) {
       grid[controlCell] = supportedControlMask;
@@ -1606,14 +1638,16 @@ export class ChaosCount extends SudokuConstraintHandler {
       pQueue.addForCell(firstRegionCell);
     }
 
-    for (let i = 1; i < regionCells.length; i++) {
-      const regionCell = regionCells[i];
-      const cellMask = grid[regionCell];
-      const supportedMask = supportedRegionCellMasks[i] & cellMask;
-      if (!supportedMask) return false;
-      if (supportedMask !== cellMask) {
-        grid[regionCell] = supportedMask;
-        pQueue.addForCell(regionCell);
+    if (!allRegionCellsSupported) {
+      for (let i = 1; i < regionCells.length; i++) {
+        const regionCell = regionCells[i];
+        const cellMask = grid[regionCell];
+        const supportedMask = supportedRegionCellMasks[i] & cellMask;
+        if (!supportedMask) return false;
+        if (supportedMask !== cellMask) {
+          grid[regionCell] = supportedMask;
+          pQueue.addForCell(regionCell);
+        }
       }
     }
 
