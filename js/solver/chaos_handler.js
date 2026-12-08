@@ -246,8 +246,8 @@ export class ChaosConstruction extends SudokuConstraintHandler {
     };
     // Per-region summaries (produced by _scanRegionCandidates):
     this._regions = {
-      // possible cell weight (low bits) + possible value mask (high lane, also read
-      // by hidden singles). Fixed weight lives in fixedSize, not here.
+      // Packed possible weight (low 9 bits), scan-time fixed weight (next 5 bits),
+      // and possible value mask (high lane, also reused by hidden singles).
       scanData: new Uint32Array(this._numRegions),
       fixedValueMasks: new Uint16Array(this._numRegions), // values fixed in the region
       // Lowest-index shard fixed to each region; connectivity's traversal seed (only
@@ -392,7 +392,7 @@ export class ChaosConstruction extends SudokuConstraintHandler {
   // Phase 2a: merges fixed neighbours, flattens the shard forest, rebuilds summaries,
   // and tightens each shard's region mask to the intersection of its members' masks.
   _rebuildShards(grid, pQueue, shards) {
-    // Phase 1: materialize same-region facts into shards and rebuild summaries.
+    // Materialize same-region facts into shards and rebuild summaries.
     this._mergeAdjacentFixedRegions(grid);
 
     const regionCellOffset = this._regionCellOffset;
@@ -698,7 +698,7 @@ export class ChaosConstruction extends SudokuConstraintHandler {
     return true;
   }
 
-  // Accumulates per-region fixed weight, possible weight, and value mask into _regionScanData;
+  // Accumulates per-region fixed weight, possible weight, and value mask into scanData;
   // marks dirty regions where possible weight changed since the last connectivity check.
   _scanRegionCandidates(grid, shards, regions) {
     const regionScanData = regions.scanData;
@@ -879,22 +879,20 @@ export class ChaosConstruction extends SudokuConstraintHandler {
             grid, shards, startRoot, regionBit, visitId);
           const componentRootCount = this._scratchGridCells0Size;
 
-          if (componentSize >= regionSize) {
-            const remainingComponentSize = this._pruneValueInfeasibleShards(
+          let remainingComponentSize = componentSize;
+          if (remainingComponentSize >= regionSize) {
+            remainingComponentSize = this._pruneValueInfeasibleShards(
               shards, regionBit, componentRootCount, componentSize, 0, 0);
+          }
 
-            if (remainingComponentSize >= regionSize) {
-              hasViableComponent = true;
-            } else {
-              for (let i = 0; i < componentRootCount; i++) {
-                const root = stack[i];
-                if (!(shardMasks[root] & regionBit)) continue;
-                this._dropShardRegion(shardMasks, root, regionBit);
-              }
-            }
+          if (remainingComponentSize >= regionSize) {
+            hasViableComponent = true;
           } else {
             for (let i = 0; i < componentRootCount; i++) {
-              this._dropShardRegion(shardMasks, stack[i], regionBit);
+              const root = stack[i];
+              if (shardMasks[root] & regionBit) {
+                this._dropShardRegion(shardMasks, root, regionBit);
+              }
             }
           }
         }
@@ -987,7 +985,6 @@ export class ChaosConstruction extends SudokuConstraintHandler {
   // Phase 2b: fixed-point loop — scan shard summaries, apply size/value/full-region
   // pruning rules, then attempt a hidden-region-value single (§6 in chaos_construction.md).
   _enforceShardHouseRules(grid, pQueue, shards, regions) {
-    // Phase 2: scan summaries, prune shard labels, then use stable witnesses.
     const regionScanData = regions.scanData;
     const fixedValueMasks = regions.fixedValueMasks;
     // Hidden-single duplicate masks live here until connectivity reuses it.
@@ -1120,22 +1117,21 @@ export class ChaosConstruction extends SudokuConstraintHandler {
 }
 
 export class ChaosArrow extends SudokuConstraintHandler {
-  constructor(controlCell, regionArms, regionRunArms, offset, regionSize) {
+  constructor(controlCell, regionArms, regionCellOffset, offset, regionSize) {
     const startCell = regionArms[0][0];
     if (regionArms.some(arm => arm[0] !== startCell)) {
       throw new InvalidConstraintError('ChaosArrow arms must share their first region cell.');
     }
     let activeRegionArms = regionArms.filter(arm => arm.length > 1);
-    let activeRegionRunArms = regionRunArms.filter((_, index) => regionArms[index].length > 1);
     if (!activeRegionArms.length) {
       activeRegionArms = [regionArms[0]];
-      activeRegionRunArms = [regionRunArms[0]];
     }
 
     super([controlCell, ...activeRegionArms.flat()]);
 
     this._controlCell = controlCell;
     this._regionArms = activeRegionArms.map(arm => Uint16Array.from(arm));
+    this._regionCellOffset = regionCellOffset;
     this._duplicateStartCount = activeRegionArms.length - 1;
     // Scratch is per-enforcement: possible lengths per arm, and guaranteed
     // same-shard prefix length per physical arm.
@@ -1143,7 +1139,6 @@ export class ChaosArrow extends SudokuConstraintHandler {
     this._armMinLengths = new Uint8Array(activeRegionArms.length);
     // Per arm position, the region labels that support a run ending there.
     this._armRunSupportMasks = activeRegionArms.map(arm => new Uint16Array(arm.length));
-    this._regionRunArms = activeRegionRunArms.map(arm => Uint16Array.from(arm));
     this._regionSize = regionSize;
     // Region-lane cells off every arm, precomputed in initialize; the scan target
     // of the off-arm budget rule.
@@ -1166,23 +1161,25 @@ export class ChaosArrow extends SudokuConstraintHandler {
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     this._offset += geometry.valueOffset;
+    const regionCellOffset = this._regionCellOffset;
     const maxArmCells = this._regionArms.reduce((sum, arm) => sum + arm.length, 0)
       - this._duplicateStartCount;
     const maxLength = Math.min(geometry.numValues + this._offset, maxArmCells, this._regionSize);
     if (maxLength - this._offset < 1) return false;
 
     const graph = geometry.cellGraph();
-    this._canMergeRegionShards = this._regionRunArms.every(arm => {
+    this._canMergeRegionShards = this._regionArms.every(arm => {
       for (let i = 1; i < arm.length; i++) {
-        if (!graph.cellEdges(arm[i - 1]).includes(arm[i])) return false;
+        if (!graph.cellEdges(arm[i - 1] - regionCellOffset).includes(arm[i] - regionCellOffset)) {
+          return false;
+        }
       }
       return true;
     });
 
-    const regionCellOffset = this._regionArms[0][0] - this._regionRunArms[0][0];
     const armCells = new Set();
-    for (const arm of this._regionRunArms) {
-      for (let i = 0; i < arm.length; i++) armCells.add(arm[i]);
+    for (const arm of this._regionArms) {
+      for (let i = 0; i < arm.length; i++) armCells.add(arm[i] - regionCellOffset);
     }
     if (armCells.size !== maxArmCells) {
       throw new InvalidConstraintError(
@@ -1196,17 +1193,17 @@ export class ChaosArrow extends SudokuConstraintHandler {
     ({ offset: this._excludedFlagOffset, mask: this._excludedFlagMask } =
       stateAllocator.allocateBit());
 
-    // Connectivity: If every orthogonal/ neighbour is the first step of an arm
-    // (e.g. arrows in all four directions),
-    // the run must extend into that arm, so the run length is >= 2. Unlike a
-    // count, a run length has no per-cell growth, so this is purely static.
+    // Connectivity: if every orthogonal neighbour is the first step of an arm
+    // (e.g. arrows in all four directions), the run must extend into that arm,
+    // so the run length is >= 2. Unlike a count, a run length has no per-cell
+    // growth, so this is purely static.
     const neighbors = neighborTable(geometry);
     const armSteps = new Set();
-    for (const arm of this._regionRunArms) {
-      if (arm.length >= 2) armSteps.add(arm[1]);
+    for (const arm of this._regionArms) {
+      if (arm.length >= 2) armSteps.add(arm[1] - regionCellOffset);
     }
     const enclosed = enclosingNeighbors(
-      neighbors, this._regionRunArms[0][0], armSteps) !== null;
+      neighbors, this._regionArms[0][0] - regionCellOffset, armSteps) !== null;
 
     // Keep only feasible run lengths [minLength, maxLength].
     const minLength = enclosed ? 2 : 1;
@@ -1285,16 +1282,17 @@ export class ChaosArrow extends SudokuConstraintHandler {
   _updateRunSupportMasks(grid, controlMask) {
     const maxControlLength = LookupTables.maxValue(controlMask);
     const shardState = this._regionShardState;
-    const startRoot = shardState.findRoot(grid, this._regionRunArms[0][0]);
+    const regionCellOffset = this._regionCellOffset;
+    const startRoot = shardState.findRoot(grid, this._regionArms[0][0] - regionCellOffset);
     let regions = grid[this._regionArms[0][0]];
     // Same-shard prefixes are already forced to share a region. Their region
     // mask intersection gives a lower bound and removes impossible labels up front.
-    for (let armIndex = 0; armIndex < this._regionRunArms.length; armIndex++) {
-      const runArm = this._regionRunArms[armIndex];
+    for (let armIndex = 0; armIndex < this._regionArms.length; armIndex++) {
       const regionArm = this._regionArms[armIndex];
       let minLength = 1;
       let minRegionMask = grid[regionArm[0]];
-      while (minLength < runArm.length && shardState.findRoot(grid, runArm[minLength]) === startRoot) {
+      while (minLength < regionArm.length
+        && shardState.findRoot(grid, regionArm[minLength] - regionCellOffset) === startRoot) {
         minRegionMask &= grid[regionArm[minLength]];
         minLength++;
       }
@@ -1330,6 +1328,7 @@ export class ChaosArrow extends SudokuConstraintHandler {
   _applySupportedCellMasks(grid, pQueue) {
     // Apply the supported run lengths back to CC candidates, and persist any
     // newly forced prefixes into the shared shard state.
+    const regionCellOffset = this._regionCellOffset;
     for (let armIndex = 0; armIndex < this._regionArms.length; armIndex++) {
       const arm = this._regionArms[armIndex];
       const runSupportMasks = this._armRunSupportMasks[armIndex];
@@ -1345,34 +1344,34 @@ export class ChaosArrow extends SudokuConstraintHandler {
 
       const appliedCount = this._armMinLengths[armIndex];
       if (this._canMergeRegionShards && minSupportedLength > appliedCount) {
-        const runArm = this._regionRunArms[armIndex];
-        const startCell = runArm[0];
+        const startCell = arm[0] - regionCellOffset;
         for (let i = appliedCount; i < minSupportedLength; i++) {
-          this._regionShardState.merge(grid, startCell, runArm[i], pQueue);
+          this._regionShardState.merge(grid, startCell, arm[i] - regionCellOffset, pQueue);
         }
       }
 
       let suffixRunSupport = 0;
-      for (let i = arm.length - 1; i >= 0; i--) {
+      for (let i = arm.length - 1; i >= minSupportedLength; i--) {
+        suffixRunSupport |= runSupportMasks[i];
+      }
+
+      const boundaryRunSupport = runSupportMasks[minSupportedLength - 1];
+      if (minSupportedLength < arm.length && !(boundaryRunSupport & (boundaryRunSupport - 1))) {
+        const regionCell = arm[minSupportedLength];
+        const cellMask = grid[regionCell];
+        const newMask = cellMask & (suffixRunSupport | ~boundaryRunSupport);
+        if (!newMask) return false;
+        if (newMask !== cellMask) {
+          grid[regionCell] = newMask;
+          pQueue.addForCell(regionCell);
+        }
+      }
+
+      const prefixSupport = suffixRunSupport | boundaryRunSupport;
+      for (let i = minSupportedLength - 1; i >= 0; i--) {
         const regionCell = arm[i];
         const cellMask = grid[regionCell];
-        suffixRunSupport |= runSupportMasks[i];
-        let supportedMask = suffixRunSupport;
-
-        if (minSupportedLength < i) {
-          supportedMask |= cellMask;
-        }
-
-        if (i > 0) {
-          const boundaryRunSupport = runSupportMasks[i - 1];
-          if (boundaryRunSupport) {
-            supportedMask |= (boundaryRunSupport & (boundaryRunSupport - 1))
-              ? cellMask
-              : cellMask & ~boundaryRunSupport;
-          }
-        }
-
-        const newMask = cellMask & supportedMask;
+        const newMask = cellMask & prefixSupport;
         if (!newMask) return false;
         if (newMask !== cellMask) {
           grid[regionCell] = newMask;
@@ -1465,13 +1464,11 @@ export class ChaosArrow extends SudokuConstraintHandler {
 }
 
 export class ChaosCount extends SudokuConstraintHandler {
-  constructor(controlCell, regionCells, regionRunCells, offset) {
+  constructor(controlCell, regionCells, regionCellOffset, offset) {
     super([controlCell, ...regionCells]);
     this._controlCell = controlCell;
     this._regionCells = Uint16Array.from(regionCells);
-    // Counted cells as raw grid positions (region-lane index minus the region
-    // offset).
-    this._regionRunCells = Uint16Array.from(regionRunCells);
+    this._regionCellOffset = regionCellOffset;
     // Single-function scratch (only enforceConsistency): named by size, not role,
     // and aliased to a descriptive local at the use site.
     this._scratchRegionCells0 = new Uint16Array(regionCells.length);
@@ -1492,15 +1489,17 @@ export class ChaosCount extends SudokuConstraintHandler {
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     this._offset += geometry.valueOffset;
+    const regionCellOffset = this._regionCellOffset;
     const maxCount = Math.min(geometry.numValues + this._offset, this._regionCells.length);
     this._maxCount = maxCount;
 
-    const regionRunCells = this._regionRunCells;
+    const regionCells = this._regionCells;
     const graph = geometry.cellGraph();
     const mergePairs = [];
-    for (let i = 1; i < regionRunCells.length; i++) {
+    for (let i = 1; i < regionCells.length; i++) {
+      const edges = graph.cellEdges(regionCells[i] - regionCellOffset);
       for (let j = 0; j < i; j++) {
-        if (!graph.cellEdges(regionRunCells[i]).includes(regionRunCells[j])) continue;
+        if (!edges.includes(regionCells[j] - regionCellOffset)) continue;
         mergePairs.push(j, i);
       }
     }
@@ -1512,9 +1511,10 @@ export class ChaosCount extends SudokuConstraintHandler {
     // neighbour is counted, so the count is >= 2. The neighbours (as region-lane
     // cells) are kept for the stronger per-region check in enforceConsistency.
     const neighbors = neighborTable(geometry);
-    const counted = new Set(regionRunCells);
-    const regionCellOffset = this._regionCells[0] - regionRunCells[0];
-    const enclosingCells = enclosingNeighbors(neighbors, regionRunCells[0], counted);
+    const counted = new Set();
+    for (let i = 0; i < regionCells.length; i++) counted.add(regionCells[i] - regionCellOffset);
+    const enclosingCells = enclosingNeighbors(
+      neighbors, regionCells[0] - regionCellOffset, counted);
     this._firstCellEnclosed = enclosingCells !== null;
     this._firstCellNeighbors = Uint16Array.from(
       enclosingCells ? enclosingCells.map(c => c + regionCellOffset) : []);
@@ -1621,12 +1621,13 @@ export class ChaosCount extends SudokuConstraintHandler {
     if (this._regionShardMergePairs.length > 0 && this._regionShardState
       && !(firstRegionBit & (firstRegionBit - 1))) {
       const mergePairs = this._regionShardMergePairs;
+      const regionCellOffset = this._regionCellOffset;
       for (let i = 0; i < mergePairs.length; i += 2) {
-        const indexA = mergePairs[i];
-        const indexB = mergePairs[i + 1];
-        if (grid[regionCells[indexA]] === firstRegionBit && grid[regionCells[indexB]] === firstRegionBit) {
+        const regionCellA = regionCells[mergePairs[i]];
+        const regionCellB = regionCells[mergePairs[i + 1]];
+        if (grid[regionCellA] === firstRegionBit && grid[regionCellB] === firstRegionBit) {
           this._regionShardState.merge(
-            grid, this._regionRunCells[indexA], this._regionRunCells[indexB], pQueue);
+            grid, regionCellA - regionCellOffset, regionCellB - regionCellOffset, pQueue);
         }
       }
     }

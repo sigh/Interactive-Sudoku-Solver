@@ -795,12 +795,13 @@ await runTest('ChaosArrow expands control-only arrows before handler creation', 
 
   const handler = buildHandlers(constraint).find(h => h.constructor.name === 'ChaosArrow');
 
-  assert.deepEqual(handler._regionRunArms.map(arm => [...arm]), [
-    [5, 4],
-    [5, 6, 7],
-    [5, 1],
-    [5, 9, 13],
-  ]);
+  assert.deepEqual(
+    handler._regionArms.map(arm => [...arm].map(c => c - handler._regionCellOffset)), [
+      [5, 4],
+      [5, 6, 7],
+      [5, 1],
+      [5, 9, 13],
+    ]);
 });
 
 await runTest('ChaosArrow requires chaos cells after control cell', () => {

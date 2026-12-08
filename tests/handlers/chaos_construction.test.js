@@ -79,7 +79,8 @@ await runTest('ChaosConstruction preserves rectangular partitions through distan
 
 const makeShardArrow = (context, controlCell, regionRunArms) => {
   const regionArms = regionRunArms.map(arm => arm.map(c => context.regionCells[c]));
-  const handler = new ChaosArrow(controlCell, regionArms, regionRunArms, 0, context.geometry.numValues);
+  const handler = new ChaosArrow(
+    controlCell, regionArms, context.regionCells[0], 0, context.geometry.numValues);
   handler.attachRegionShardState(context.handler.regionShardState());
   assert.equal(handler.initialize(
     context.grid, context.cellExclusions, context.geometry, context.stateAllocator), true);
@@ -92,7 +93,7 @@ const enforceShardArrow = (arrowHandler, context) => {
 
 const makeShardCount = (context, controlCell, runCells) => {
   const regionCells = runCells.map(cell => context.regionCells[cell]);
-  const handler = new ChaosCount(controlCell, regionCells, runCells, 0);
+  const handler = new ChaosCount(controlCell, regionCells, context.regionCells[0], 0);
   handler.attachRegionShardState(context.handler.regionShardState());
   assert.equal(handler.initialize(
     context.grid, context.cellExclusions, context.geometry, context.stateAllocator), true);
@@ -105,8 +106,7 @@ const enforceShardCount = (countHandler, context) => {
 
 const makeChaosCount = (geometry, controlCell, regionCells, grid) => {
   const regionOffset = geometry.varCellsForGroup('CC')[0];
-  const runCells = regionCells.map(c => c - regionOffset);
-  const handler = new ChaosCount(controlCell, regionCells, runCells, 0);
+  const handler = new ChaosCount(controlCell, regionCells, regionOffset, 0);
   const cellExclusions = createCellExclusions({ allUnique: false, numCells: geometry.totalCells() });
   const stateAllocator = createStateAllocator(grid, geometry.totalCells());
   assert.equal(handler.initialize(grid, cellExclusions, geometry, stateAllocator), true);
@@ -349,7 +349,7 @@ const makeEnclosedCount = (geometry, runCells) => {
   const grid = makeChaosGrid(geometry);
   const regionCells = geometry.varCellsForGroup('CC');
   const counted = runCells.map(p => regionCells[p]);
-  const handler = new ChaosCount(0, counted, runCells, 0);
+  const handler = new ChaosCount(0, counted, regionCells[0], 0);
   const ok = handler.initialize(
     grid,
     createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
@@ -1150,7 +1150,6 @@ await runTest('ChaosArrow drops origin-only arms from runtime support', () => {
 
   assert.equal(handler._regionArms.length, 1);
   assert.equal(handler._duplicateStartCount, 0);
-  assert.equal(handler._regionRunArms.length, 1);
 });
 
 await runTest('ChaosArrow allows origin-only directions', () => {
@@ -1249,8 +1248,7 @@ await runTest('ChaosArrow caps disjoint-arm control values at regionSize', () =>
   const arrow = new SudokuConstraint.ChaosArrow('R5C5', 1);
   const chaosArms = arrow.expandedArms(geometry)
     .map(arm => arm.map(id => geometry.parseCellId(id).cellIndex));
-  const runArms = chaosArms.map(arm => arm.map(c => c - regionCells[0]));
-  const handler = new ChaosArrow(40, chaosArms, runArms, 1, 9);
+  const handler = new ChaosArrow(40, chaosArms, regionCells[0], 1, 9);
   handler.attachRegionShardState(context.handler.regionShardState());
 
   assert.equal(
@@ -1269,7 +1267,7 @@ await runTest('ChaosCount with >= 32 counted cells does not overflow 32-bit shif
   const { geometry, grid, regionCells } = context;
   // 32 counted cells: maxCount = 32 must not wrap (1 << 32) to 1.
   const runCells32 = Array.from({ length: 32 }, (_, i) => i);
-  const handler32 = new ChaosCount(0, runCells32.map(i => regionCells[i]), runCells32, 0);
+  const handler32 = new ChaosCount(0, runCells32.map(i => regionCells[i]), regionCells[0], 0);
   assert.equal(handler32.initialize(grid, null, geometry, null), true);
   assert.equal(handler32.enforceConsistency(grid, createAccumulator()), true);
 
@@ -1277,7 +1275,7 @@ await runTest('ChaosCount with >= 32 counted cells does not overflow 32-bit shif
   // ~(1 << 32) to clear bit 0 (count 1) when computing excludeCountMask.
   const grid33 = makeChaosGrid(geometry);
   const runCells33 = [80, ...Array.from({ length: 32 }, (_, i) => i)];
-  const handler33 = new ChaosCount(80, runCells33.map(i => regionCells[i]), runCells33, 0);
+  const handler33 = new ChaosCount(80, runCells33.map(i => regionCells[i]), regionCells[0], 0);
   grid33[80] = valueMask(1);
   grid33[regionCells[80]] = valueMask(1);
   for (let i = 0; i < 32; i++) grid33[regionCells[i]] = valueMask(1, 2);

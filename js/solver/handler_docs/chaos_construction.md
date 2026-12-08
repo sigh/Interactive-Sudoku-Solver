@@ -59,8 +59,11 @@ write `popcount(m)` for the number of set bits in `m`, and use "label" and
 
 Reasoning cell-by-cell is wasteful, because many cells become provably
 co-regional long before their actual region is known. A **shard** is a maximal
-set of cells currently known to lie in the same (as-yet-unknown) region. Shards
-are the unit of work for every phase below.
+orthogonally-connected set of cells currently known to lie in the same
+(as-yet-unknown) region. Connectivity BFS (§7) treats each shard as a single
+vertex, so only orthogonally adjacent cells may be unioned into one shard—merging
+non-adjacent equal-region cells would be unsound. Shards are the unit of work
+for every phase below.
 
 Shards are maintained as a **union-find** (disjoint-set) forest stored in branch
 state, so a union performed deep in the search is automatically undone on

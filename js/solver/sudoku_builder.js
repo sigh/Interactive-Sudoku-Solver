@@ -334,6 +334,22 @@ export class SudokuBuilder {
     return cells.map(c => geometry.parseCellId(c).cellIndex);
   }
 
+  static _chaosRegionCellOffsetOrThrow(constraint, geometry) {
+    const regionCells = geometry.varCellsForGroup('CC');
+    if (!regionCells || regionCells.length !== geometry.numGridCells) {
+      throw new InvalidConstraintError(`${constraint.type} requires Chaos Construction.`);
+    }
+    return regionCells[0];
+  }
+
+  static _assertChaosRegionCells(constraint, cells, regionCellOffset, numGridCells) {
+    const regionCellLimit = regionCellOffset + numGridCells;
+    if (cells.some(c => c < regionCellOffset || c >= regionCellLimit)) {
+      throw new InvalidConstraintError(
+        `${constraint.type} cells after the control cell must be Chaos Construction region cells.`);
+    }
+  }
+
   // Build the handlers for a list of constraints.
   static * _constraintHandlers(constraints, context) {
     const { spec, geometry } = context;
@@ -431,44 +447,28 @@ export class SudokuBuilder {
 
         case 'ChaosArrow':
           {
-            const regionCells = geometry.varCellsForGroup('CC');
-            if (!regionCells || regionCells.length !== geometry.numGridCells) {
-              throw new InvalidConstraintError('ChaosArrow requires Chaos Construction.');
-            }
+            const regionCellOffset = this._chaosRegionCellOffsetOrThrow(constraint, geometry);
             const controlCell = geometry.parseCellId(constraint.cells[0]).cellIndex;
-            const regionCellOffset = regionCells[0];
-            const regionCellLimit = regionCellOffset + regionCells.length;
             const chaosArms = constraint.expandedArms(geometry)
               .map(arm => arm.map(cellId => geometry.parseCellId(cellId).cellIndex));
-            if (chaosArms.flat().some(c => c < regionCellOffset || c >= regionCellLimit)) {
-              throw new InvalidConstraintError(
-                'ChaosArrow cells after the control cell must be Chaos Construction region cells.');
-            }
-            const regionRunArms = chaosArms.map(arm => arm.map(c => c - regionCellOffset));
+            this._assertChaosRegionCells(
+              constraint, chaosArms.flat(), regionCellOffset, geometry.numGridCells);
             yield new ChaosHandlerModule.ChaosArrow(
-              controlCell, chaosArms, regionRunArms, constraint.offset,
+              controlCell, chaosArms, regionCellOffset, constraint.offset,
               spec.regionSize);
           }
           break;
 
         case 'ChaosCount':
           {
-            const regionCells = geometry.varCellsForGroup('CC');
-            if (!regionCells || regionCells.length !== geometry.numGridCells) {
-              throw new InvalidConstraintError('ChaosCount requires Chaos Construction.');
-            }
+            const regionCellOffset = this._chaosRegionCellOffsetOrThrow(constraint, geometry);
             const controlCell = geometry.parseCellId(constraint.cells[0]).cellIndex;
-            const regionCellOffset = regionCells[0];
-            const regionCellLimit = regionCellOffset + regionCells.length;
             const countCells = constraint.expandedRegionCells(geometry)
               .map(c => geometry.parseCellId(c).cellIndex);
-            if (countCells.some(c => c < regionCellOffset || c >= regionCellLimit)) {
-              throw new InvalidConstraintError(
-                'ChaosCount cells after the control cell must be Chaos Construction region cells.');
-            }
-            const regionRunCells = countCells.map(c => c - regionCellOffset);
+            this._assertChaosRegionCells(
+              constraint, countCells, regionCellOffset, geometry.numGridCells);
             yield new ChaosHandlerModule.ChaosCount(
-              controlCell, countCells, regionRunCells, constraint.offset);
+              controlCell, countCells, regionCellOffset, constraint.offset);
           }
           break;
 

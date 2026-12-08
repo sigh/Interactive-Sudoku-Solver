@@ -226,7 +226,7 @@ const CATEGORY_CONFIGS = {
   'ChaosConstruction': {
     description: 'Constraints specialized for Chaos Construction',
     instructions: `
-      Enable "Chaos Construction" in the "Layouts" panel. This this enable a
+      Enable "Chaos Construction" in the "Layouts" panel. This enables a
       "Chaos Construction" panel.
       Select cells by click and dragging on the grid then select a constraint
       from this panel.
