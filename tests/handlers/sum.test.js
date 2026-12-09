@@ -843,4 +843,74 @@ await runTest('Sum coefficient group mask is reachable from an instance', () => 
     'every group index must be representable within the mask');
 });
 
+await runTest('Sum scales degrees of freedom accurately for coeff +-49', () => {
+  // 49 * (1/49) < 1 in IEEE-754; multiplying by 1/coeff truncates 49/49 to 0.
+  {
+    const { handler, context } = initializeSum({
+      numCells: 4, sum: 101, coeffs: [49, 1, 1, 1], cellExclusions: nonUniqueCells(),
+    });
+    const grid = applyCandidates(context.grid, {
+      0: [1, 2], 1: [1, 2], 2: [1, 2], 3: [1, 2],
+    });
+    assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
+    assert.equal(grid[0], valueMask(2));
+  }
+  {
+    const { handler, context } = initializeSum({
+      numCells: 4, sum: -95, coeffs: [-49, 1, 1, 1], cellExclusions: nonUniqueCells(),
+    });
+    // -49*2 + 1 + 1 + 1 = -95.
+    const grid = applyCandidates(context.grid, {
+      0: [1, 2], 1: [1, 2], 2: [1, 2], 3: [1, 2],
+    });
+    assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
+    assert.equal(grid[0], valueMask(2));
+  }
+});
+
+await runTest('Sum dedupId is canonical across coefficient order and empty sums', () => {
+  const h1 = new Sum([0, 1, 2], 5, [1, 2, -1]);
+  const h2 = new Sum([2, 1, 0], 5, [-1, 2, 1]);
+  assert.equal(h1.dedupId(), h2.dedupId());
+
+  assert.equal(new Sum([], 0).dedupId(), new Sum([], 0, []).dedupId());
+  assert.equal(new Sum([], 0).dedupId(), Sum.makeEqual([0], [0]).dedupId());
+});
+
+await runTest('Sum rejects empty cells even when minSum equals maxSum or count overflows signed shift', () => {
+  {
+    // 0 + 5 - 5 = 0 has minSum === maxSum === sum, but cell 0 is empty.
+    const { handler, context } = initializeSum({
+      numCells: 3, sum: 0, coeffs: [1, 1, -1], cellExclusions: nonUniqueCells(),
+    });
+    const grid = applyCandidates(context.grid, { 0: [], 1: [5], 2: [5] });
+    assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
+  }
+  {
+    // 8 empty cells on 16x16 sets bit 31 of rangeInfoSum; must use unsigned shift.
+    const longContext = new GridTestContext({ gridSize: [2, 16] });
+    const numCells = longContext.geometry.numGridCells;
+    const { handler, context } = initializeSum({
+      numCells: 9,
+      sum: 5,
+      context: longContext,
+      cellExclusions: createCellExclusions({ allUnique: false, numCells }),
+    });
+    const grid = applyCandidates(context.grid, {
+      0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [], 8: [1, 2, 3, 4, 5, 6],
+    });
+    assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
+  }
+});
+
+await runTest('Sum rejects pure cage when an unfixed cell only has fixed cage values', () => {
+  // 4 unfixed cells so enforcement reaches _restrictCellsSingleExclusionGroup.
+  const { handler, context } = initializeSum({ numCells: 6, sum: 20 });
+  const grid = applyCandidates(context.grid, {
+    0: [1], 1: [2], 2: [1, 2],
+    3: [3, 4, 5, 6, 7], 4: [3, 4, 5, 6, 7], 5: [3, 4, 5, 6, 7],
+  });
+  assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
+});
+
 logSuiteComplete('Sum handler');

@@ -34,7 +34,7 @@ export class Sum extends SudokuConstraintHandler {
   constructor(cells, sum, coeffs) {
     let coeffGroups;
 
-    if (!coeffs) {
+    if (!coeffs && cells.length) {
       // Sorting is needed anyway for a consistent dedupId, and deduping it at the
       // same time doubles as the duplicate check.
       const sortedCells = sortedArrayCopy(cells, /* removeDuplicates= */ true);
@@ -88,7 +88,10 @@ export class Sum extends SudokuConstraintHandler {
         coeffGroups.push({ coeff, cells: coeffCells, exclusionGroups: [] });
       }
 
-      // Sort cells for consistent dedupId and exclusion cell performance.
+      // Sort groups (largest |coeff| first) and cells for consistent dedupId
+      // and exclusion cell performance.
+      coeffGroups.sort(
+        (a, b) => Math.abs(b.coeff) - Math.abs(a.coeff) || b.coeff - a.coeff);
       for (const g of coeffGroups) insertionSortInts(g.cells);
     }
 
@@ -215,12 +218,14 @@ export class Sum extends SudokuConstraintHandler {
 
         g.cells = [...cellSet];
       }
-    }
 
-    // Coefficients are sorted from largest to smallest (absolute value).
-    // Calculations need to look at the largest values first since they are
-    // the most restrictive.
-    this._coeffGroups.sort((a, b) => Math.abs(b.coeff) - Math.abs(a.coeff));
+      // Coefficients must stay sorted from largest to smallest (absolute value).
+      // Calculations look at the largest values first since they are the most
+      // restrictive.
+      if (this._coeffGroups.length > originalNumGroup) {
+        this._coeffGroups.sort((a, b) => Math.abs(b.coeff) - Math.abs(a.coeff));
+      }
+    }
 
     {
       this._exclusionGroupIds = new Int16Array(this.cells.length);
@@ -325,8 +330,8 @@ export class Sum extends SudokuConstraintHandler {
     // targetSum.
     const reverse = this._sumData.lookupTables.reverse;
     const numValues = this._sumData.numValues;
-    v1 &= (reverse[v0] << (targetSum - 1)) >> numValues;
-    v0 &= (reverse[v1] << (targetSum - 1)) >> numValues;
+    v1 &= (reverse[v0] << (targetSum - 1)) >>> numValues;
+    v0 &= (reverse[v1] << (targetSum - 1)) >>> numValues;
 
     // If the cells are in the same exclusion group, also ensure the sum
     // uses distinct values.
@@ -579,19 +584,17 @@ export class Sum extends SudokuConstraintHandler {
 
   _restrictValueRange(grid, cells, coeff, sumMinusMin, maxMinusSum) {
     if (coeff !== 1) {
-      // Scale the dof limits by the coefficient.
-      // We always take the floor since we need to stay with the range.
-      // Truncation (| 0) is fine here since the result is always positive.
-      if (coeff > 0) {
-        const invCoeff = 1 / coeff;
-        sumMinusMin = (sumMinusMin * invCoeff) | 0;
-        maxMinusSum = (maxMinusSum * invCoeff) | 0;
-      } else {
-        const invCoeff = -1 / coeff;
+      if (coeff < 0) {
         // Negative coefficient flips the roles of the two bounds.
-        const newMaxMinusSum = (sumMinusMin * invCoeff) | 0;
-        sumMinusMin = (maxMinusSum * invCoeff) | 0;
-        maxMinusSum = newMaxMinusSum;
+        const tmp = sumMinusMin;
+        sumMinusMin = maxMinusSum;
+        maxMinusSum = tmp;
+        coeff = -coeff;
+      }
+      if (coeff > 1) {
+        // Floor division keeps us within range; | 0 is exact since non-negative.
+        sumMinusMin = (sumMinusMin / coeff) | 0;
+        maxMinusSum = (maxMinusSum / coeff) | 0;
       }
     }
 
@@ -710,7 +713,7 @@ export class Sum extends SudokuConstraintHandler {
 
     index = 0;
     for (let i = 0; i < coeffGroups.length; i++) {
-      const { coeff, exclusionGroups } = coeffGroups[i];
+      let { coeff, exclusionGroups } = coeffGroups[i];
       // TODO: Can we be even more restrictive by subtracting the min set size.
       //       This didn't seem to work. Why?
       //       Also consider if the check below should use > instead.
@@ -723,19 +726,17 @@ export class Sum extends SudokuConstraintHandler {
       let minDofSet = minDof;
       let maxDofSet = maxDof;
       if (coeff !== 1) {
-        // Scale the dof limits by the coefficient.
-        // We always take the floor since we need to stay with the range.
-        // Truncation (| 0) is fine here since the result is always positive.
-        if (coeff > 0) {
-          const invCoeff = 1 / coeff;
-          minDofSet = (minDofSet * invCoeff) | 0;
-          maxDofSet = (maxDofSet * invCoeff) | 0;
-        } else {
-          const invCoeff = -1 / coeff;
+        if (coeff < 0) {
           // Negative coefficient flips the roles of the two bounds.
-          const newMaxDofSet = (minDofSet * invCoeff) | 0;
-          minDofSet = (maxDofSet * invCoeff) | 0;
-          maxDofSet = newMaxDofSet;
+          const tmp = minDofSet;
+          minDofSet = maxDofSet;
+          maxDofSet = tmp;
+          coeff = -coeff;
+        }
+        if (coeff > 1) {
+          // Floor division keeps us within range; | 0 is exact since non-negative.
+          minDofSet = (minDofSet / coeff) | 0;
+          maxDofSet = (maxDofSet / coeff) | 0;
         }
       }
 
@@ -747,7 +748,7 @@ export class Sum extends SudokuConstraintHandler {
         if (seenMinMax === 0) continue;
 
         let seenMin = seenMinMax;  // Upper bits are not valid.
-        let seenMax = seenMinMax >> 16;
+        let seenMax = seenMinMax >>> 16;
 
         let valueMask = -1;
 
@@ -823,9 +824,12 @@ export class Sum extends SudokuConstraintHandler {
     let numUniqueCells = 0;
     for (let i = 0; i < numCells; i++) {
       const cell = cells[i];
-      const u = grid[cell] & ~fixedValues;
-      // Ignore fixed cells (or inconsistent cells with only fixed values).
-      if (!u) continue;
+      const v = grid[cell];
+      const u = v & ~fixedValues;
+      if (!u) {
+        if (v & (v - 1)) return false;
+        continue;
+      }
       if (u !== unfixedValues) {
         sortedCells[numSortedCells++] = (countOnes16bit(u) << 16) | u;
       }
@@ -923,7 +927,7 @@ export class Sum extends SudokuConstraintHandler {
         rangeInfoSum += rangeInfo[grid[cells[i]]];
       }
 
-      numUnfixed -= rangeInfoSum >> 24;
+      numUnfixed -= rangeInfoSum >>> 24;
 
       if (coeff === 1) {
         maxSum += (rangeInfoSum & 0xff);
@@ -942,10 +946,11 @@ export class Sum extends SudokuConstraintHandler {
 
     // It is impossible to make the target sum.
     if (sum < minSum || maxSum < sum) return false;
-    // We've reached the target sum exactly.
+    // We've reached the target sum exactly. Check numUnfixed === 0 so empty
+    // cells (which also have min === max === 0) are rejected.
     // NOTE: Uniqueness constraint is already enforced by the solver via
     //       exclusionCells.
-    if (minSum === maxSum) return true;
+    if (minSum === maxSum) return numUnfixed === 0;
 
     // A large fixed value indicates a cell has a 0, hence is already
     // unsatisfiable.
