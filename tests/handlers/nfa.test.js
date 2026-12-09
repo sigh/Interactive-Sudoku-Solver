@@ -109,6 +109,14 @@ await runTest('compressNFA should use compact transition entry format', () => {
   assert.ok(targetState < cnfa.numStates, 'target state should be valid');
 });
 
+await runTest('compressNFA should reject NFAs with more than 16 symbols', () => {
+  const nfa = new NFA();
+  nfa.addStartId(0);
+  nfa.addAcceptId(1);
+  nfa.addTransition(0, 1, new NFA.Symbol(17));
+  assert.throws(() => compressNFA(nfa), /too many symbols/i);
+});
+
 // =============================================================================
 // NFAConstraint basic enforcement tests
 // =============================================================================
@@ -349,6 +357,16 @@ await runTest('NFAConstraint should handle single cell', () => {
   const result = handler.enforceConsistency(grid, accumulator);
   assert.equal(result, true);
   assert.equal(grid[0], valueMask(1, 2));
+});
+
+await runTest('NFAConstraint should check acceptance on zero-step lines', () => {
+  const rejecting = new NFAConstraint([[]], compressNFA(regexToNFA('12', 4)));
+  assert.equal(rejecting.enforceConsistency([], createAccumulator()), false);
+  assert.equal(rejecting.enforceConsistency([], createAccumulator()), false);
+
+  const accepting = new NFAConstraint([[]], compressNFA(regexToNFA('1*', 4)));
+  assert.equal(accepting.enforceConsistency([], createAccumulator()), true);
+  assert.equal(accepting.enforceConsistency([], createAccumulator()), true);
 });
 
 await runTest('NFAConstraint should handle longer cell sequences', () => {

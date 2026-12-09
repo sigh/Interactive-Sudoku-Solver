@@ -27,6 +27,9 @@ export const compressNFA = (nfa) => {
   if (numStates > (1 << 16)) {
     throw new Error('NFA has too many states to represent');
   }
+  if (nfa.numSymbols() > 16) {
+    throw new Error('NFA has too many symbols to represent');
+  }
 
   const acceptingStates = new BitSet(numStates);
   const startingStates = new BitSet(numStates);
@@ -223,7 +226,7 @@ export class NFAConstraint extends SudokuConstraintHandler {
       if (!anyState) return false;
     }
 
-    if (start < 0) {  // Unchanged: already at a fixpoint.
+    if (reuse && start < 0) {  // Unchanged: already at a fixpoint.
       this._memoValid = true;
       return true;
     }
