@@ -15,8 +15,9 @@
 //                              "capped" so it is never mistaken for a real solve.
 //
 // Options:
-//   --puzzles <a,b,...>   Puzzle names, collection names, and/or ladder selectors
-//                         (ladder:<name>[@25-15-5]). Default: "Chaos Construction".
+//   --puzzles <a,b,...>   Puzzle names, collection names, ladder:<name>[@counts],
+//                         and/or file:<path> (.iss, .js script, or .json manifest).
+//                         Default: "Chaos Construction".
 //   --input <string>      Solve a raw constraint string instead of named puzzles.
 //   --input-file <path>   Solve a raw constraint string read from a file.
 //   --solutions <n|all>   How many solutions to search for. Default 2 = proof of
@@ -53,7 +54,7 @@
 //                         stable, machine-readable contract for tooling (e.g.
 //                         bench_vs_ref.js). Each row: { puzzle, status, solutions,
 //                         guesses, backtracks, searchedFraction, nodesSearched,
-//                         ms, msMedian, msMax }. searchedFraction is the estimated
+//                         constraintsProcessed, ms, msMedian, msMax }. searchedFraction is the estimated
 //                         share of the search tree resolved -- for a capped run,
 //                         how close it came to exhausting the space.
 //                         Under --compare each row also carries { variant, vsBase }
@@ -116,7 +117,7 @@ const usage = () => console.log(
   /* keep in sync with the header comment */
   `Usage: node tools/perf/benchmark_puzzles.js --max-backtracks <n|none> [options]\n\n` +
   `  --max-backtracks <n|none>  REQUIRED. Backtrack cap per solve; "none" = unlimited.\n` +
-  `  --puzzles <a,b,...>        Names / collections / ladder:<name>. Default: "Chaos Construction".\n` +
+  `  --puzzles <a,b,...>        Names / collections / ladder:<name> / file:<path>. Default: "Chaos Construction".\n` +
   `  --input <string>           Solve a raw constraint string.\n` +
   `  --input-file <path>        Solve a raw constraint string read from a file.\n` +
   `  --solutions <n|all>        Default 2 = prove uniqueness; "all" exhausts; "1" = first only (warns).\n` +
@@ -164,6 +165,7 @@ const toRow = (r, variant, vsBase) => {
     guesses: r.counters.guesses,
     backtracks: r.counters.backtracks,
     nodesSearched: r.counters.nodesSearched,
+    constraintsProcessed: r.counters.constraintsProcessed,
     // Significant digits, not fixed decimals: a hard puzzle can resolve 1e-9 of
     // its tree, which rounding to decimal places would report as a flat 0.
     searchedFraction: Number(searchedFraction(r.counters).toPrecision(6)),

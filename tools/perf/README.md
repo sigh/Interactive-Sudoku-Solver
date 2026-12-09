@@ -50,7 +50,8 @@ node tools/perf/benchmark_puzzles.js --max-backtracks 50000 --puzzles "ladder:Ki
 node tools/perf/benchmark_puzzles.js --max-backtracks none --puzzles "Chaos Construction: killer" \
     --compare chaos-hidden-singles
 
-# Where does a handler spend time on this puzzle?
+# Where does a handler spend time on this puzzle (or across all active handlers)?
+node tools/perf/profile.js --max-backtracks 50000 --handler all --puzzles "Killer sudoku"
 node tools/perf/profile.js --max-backtracks 50000 --handler Sum --puzzles "Killer sudoku"
 
 # A whole collections.js set (e.g. the sum-heavy TAREK_ALL killers, all 42),
@@ -104,8 +105,10 @@ Puzzle selectors are puzzle names (use any name from the examples), a
 puzzle in that exported array), a ladder selector
 `ladder:<puzzle name>[@25-15-5]` (grades any solved puzzle by revealing solution
 givens in spatially-balanced order; counts are dash-separated and default to
-`25-20-15-10-5`, clamped to the grid), or `input:<constraint-string>` (the
-`--input` flag is shorthand).
+`25-20-15-10-5`, clamped to the grid), `input:<constraint-string>` (the
+`--input` flag is shorthand), or `file:<path>` for an external constraint file
+(`.iss`/`.txt`), sandbox script (`.js`), or JSON array manifest (`.json` of
+selectors or `{ name?, input | file, solution? }` entries).
 
 ## Extending: `../lib/extensions/`
 
@@ -140,8 +143,8 @@ edits to the core scripts. An extension file may export either of:
   `--list-handlers`). See `tools/lib/extensions/handlers.js`.
 
 `tools/lib/solver_analysis.js` holds the puzzle-agnostic core (puzzle resolution,
-the capped solve, the ablation/handler registries) and is shared by both CLIs
-(and by two of the debug tools).
+the capped solve, the ablation/handler registries) and is shared by the perf and
+debug CLIs.
 
 ## Methodology
 
@@ -153,18 +156,25 @@ without weakening required correctness.
 **Measure the requested operation.** Uniqueness proof is the default benchmark;
 All possibilities needs its own candidate-support run. Finding a first solution,
 enumerating all solutions, and finding every supported candidate have different
-stopping conditions. A bounded prefix is useful for diagnosis, but performance
-claims require completion of the requested operation. Report capped runs and
-status changes separately; do not add partial work to completed-set totals.
+stopping conditions. A bounded prefix is useful for diagnosis (and is a valid
+timing harness when `--require-identical` confirms identical search counters on
+both sides), but claims where search counters move require completion of the
+requested operation. Report capped runs and status changes separately; do not
+add partial work to completed-set totals.
 
 **Workflow.**
 
-1. *Identify what is hard to prove.* For a stall visible in seconds, start with a
-   short bounded profile. Capture the branch, fixed values and candidate domains;
-   identify the specific unsupported value or missing deduction keeping search
-   alive. Time concentrated in a handler does not by itself explain why search
-   is hard. A pause in candidate discovery does not prove all candidates have
-   been found, and an unsupported value in one branch may be valid globally.
+1. *Identify what is hard to prove.* Start with `profile.js --handler all` to
+   check handler time shares (when profiling one handler with hot inner helpers,
+   pass `--methods` to top-level phases so wrapper overhead does not inflate
+   inclusive time). For a stall visible in seconds, inspect the search with
+   [`search_hotspots.js`](../debug/README.md), `step_analysis.js`, or
+   `decision_trace.js`: capture the branch, fixed values and candidate domains,
+   and identify the specific unsupported value or missing deduction keeping
+   search alive. Time concentrated in a handler does not by itself explain why
+   search is hard. A pause in candidate discovery does not prove all candidates
+   have been found, and an unsupported value in one branch may be valid
+   globally.
 2. *Know the contract and callers.* Separate semantic obligations (conflicts
    it must reject, propagation required for correctness) from propagation that is
    only a search aid. Inspect existing helpers before adding another implementation.

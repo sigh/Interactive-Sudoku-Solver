@@ -21,9 +21,9 @@ import { main as sandboxMain } from '../../tools/debug/run_sandbox.js';
 import {
   injectSolutionGivens, injectSolutionGivensForGroup,
 } from '../../tools/lib/puzzle_runner.js';
-import { runSolve } from '../../tools/lib/solver_analysis.js';
+import { runSolve, resolvePuzzles, materializePuzzles } from '../../tools/lib/solver_analysis.js';
 import { runAsCli } from '../../tools/lib/cli_entry.js';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 const PUZZLE = 'Chaos Construction: 6x6'; // tiny chaos puzzle: ~30 guesses, has var cells
@@ -448,6 +448,48 @@ await runTest('searchedFraction sums the resolved share of the tree', async () =
 
   // Accumulated float deltas can drift past 1; a share above 1 means nothing.
   assert.strictEqual(searchedFraction({ progressRatio: 1.0000000002 }), 1);
+});
+
+await runTest('resolvePuzzles + materializePuzzles support file: (.iss, .js, .json manifest)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'iss-file-sel-'));
+  try {
+    const subDir = join(dir, 'sub');
+    mkdirSync(subDir);
+    const issPath = join(subDir, 'mini.iss');
+    const jsPath = join(dir, 'tiny.js');
+    const manifestPath = join(dir, 'batch.json');
+
+    writeFileSync(issPath, '.Shape~4x4.~R1C1_1~R1C2_2~R1C3_3~R2C1_3~R2C2_4~R3C1_2~R4C2_3\n');
+    writeFileSync(jsPath, 'return [new Shape("4x4"), new Given("R1C1", 1), new Given("R1C2", 2)];\n');
+    writeFileSync(manifestPath, JSON.stringify([
+      { file: 'sub/mini.iss' },
+      { name: 'Scripted', file: 'tiny.js' },
+      { name: 'Inline', input: '.Shape~4x4.~R1C1_1' },
+      PUZZLE,
+    ]));
+
+    const fromIss = resolvePuzzles([`file:${issPath}`]);
+    assert.equal(fromIss.length, 1);
+    assert.equal(fromIss[0].name, 'mini');
+    assert.match(fromIss[0].input, /^\.Shape~4x4/);
+
+    // Direct `.js` script defers execution to materializePuzzles.
+    const fromJs = resolvePuzzles([`file:${jsPath}`]);
+    assert.equal(fromJs[0].name, 'tiny');
+    assert.throws(() => runSolve(fromJs[0], { maxBacktracks: 100 }), /must be materialized/);
+    const [matJs] = await materializePuzzles(fromJs);
+    assert.equal(matJs.scriptPath, undefined);
+    assert.match(matJs.input, /^\.Shape~4x4/);
+
+    // JSON manifest expands relative files, inline inputs, and named selectors.
+    const fromManifest = await materializePuzzles(resolvePuzzles([`file:${manifestPath}`]));
+    assert.deepEqual(
+      fromManifest.map(p => p.name),
+      ['mini', 'Scripted', 'Inline', PUZZLE]);
+    assert.match(fromManifest[1].input, /^\.Shape~4x4/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 logSuiteComplete('Debug tools smoke');

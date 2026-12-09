@@ -16,12 +16,17 @@
 //                              partial profile — its status is reported as "capped".
 //
 // Options:
-//   --handler <ClassName>  Handler to profile. Default: ChaosConstruction.
-//   --methods <a,b,...>    Methods to profile. Default: all of the handler's own
-//                          methods. Narrow this (e.g. to the top-level phases) for
-//                          clean timing — see the note on inclusive time below.
-//   --puzzles <a,b,...>    Names / collections / ladder:<name>. Default: "Chaos Construction".
+//   --handler <Name|all>   Handler to profile, or "all" to time
+//                          enforceConsistency across every active handler.
+//                          Default: ChaosConstruction.
+//   --methods <a,b,...>    Methods to profile (single handler only). Default:
+//                          all of the handler's own methods. Narrow this (e.g.
+//                          to the top-level phases) for clean timing — see the
+//                          note on inclusive time below.
+//   --puzzles <a,b,...>    Names / collections / ladder:<name> / file:<path>.
+//                          Default: "Chaos Construction".
 //   --input <string>       Profile a raw constraint string.
+//   --input-file <path>    Profile a raw constraint string read from a file.
 //   --solutions <n|all>    Solutions to search for. Default 2 (proof of uniqueness);
 //                          "all" exhausts; "1" is first-solution only (warns).
 //   --ablate <a,b,...>     Disable named optimizations during the profiled run.
@@ -40,6 +45,7 @@
 //   node tools/perf/profile.js --max-backtracks 50000 --handler Sum --puzzles "Killer sudoku"
 //   node tools/perf/profile.js --max-backtracks 50000 --summary --puzzles "ladder:Chaos Construction"
 
+import { readFileSync } from 'node:fs';
 import {
   resolvePuzzles, materializePuzzles, parseBacktrackLimit, parseSolutionLimit,
   warnIfFirstSolution, runSolve, applyAblations, validateAblations, HANDLERS,
@@ -66,6 +72,7 @@ const parseArgs = (argv) => {
       case '--methods': args.methods = parseList(next()); break;
       case '--puzzles': args.puzzles = parseList(next()); break;
       case '--input': args.puzzles = ['input:' + next()]; break;
+      case '--input-file': args.puzzles = ['input:' + readFileSync(next(), 'utf8').trim()]; break;
       case '--solutions': args.solutionsRaw = next(); break;
       case '--ablate': args.ablate = parseList(next()); break;
       default: throw new Error(`unknown argument: ${argv[i]}`);
@@ -77,38 +84,66 @@ const parseArgs = (argv) => {
 const usage = () => console.log(
   `Usage: node tools/perf/profile.js --max-backtracks <n|none> [options]\n\n` +
   `  --max-backtracks <n|none>  REQUIRED. Backtrack cap per solve; "none" = unlimited.\n` +
-  `  --handler <ClassName>      Handler to profile (default ChaosConstruction; --list-handlers).\n` +
-  `  --methods <a,b,...>        Methods to profile (default: all of the handler's own methods).\n` +
-  `  --puzzles <a,b,...>        Names / collections / ladder:<name>. Default: "Chaos Construction".\n` +
+  `  --handler <Name|all>       Handler to profile, or "all" for a per-handler enforceConsistency breakdown\n` +
+  `                             (default ChaosConstruction; --list-handlers).\n` +
+  `  --methods <a,b,...>        Methods to profile (single handler; default: all own methods).\n` +
+  `  --puzzles <a,b,...>        Names / collections / ladder:<name> / file:<path>. Default: "Chaos Construction".\n` +
   `  --input <string>           Profile a raw constraint string.\n` +
+  `  --input-file <path>        Profile a raw constraint string read from a file.\n` +
   `  --solutions <n|all>        Default 2 = prove uniqueness; "all" exhausts; "1" = first only (warns).\n` +
   `  --ablate <a,b,...>         Disable optimizations during the run.\n` +
   `  --summary                  Per-puzzle counters only, no method table.\n` +
   `  --list-handlers            List profilable handlers.\n` +
   `\nPer-method ms is inclusive of nested profiled calls; narrow --methods for additive timing.`);
 
-// Wrap each method on the prototype to accumulate call/time/false-return stats.
+// Wrap one method on `proto` to accumulate call/time/false-return stats into
+// the bucket returned by `getStats(instance)`, returning a restore function.
+const wrapMethod = (proto, method, getStats) => {
+  const orig = proto[method];
+  proto[method] = function (...callArgs) {
+    const s = getStats(this);
+    const t = performance.now();
+    let result;
+    try { result = orig.apply(this, callArgs); }
+    finally { s.ms += performance.now() - t; }
+    s.calls++;
+    if (result === false) s.falseReturns++;
+    return result;
+  };
+  return () => { proto[method] = orig; };
+};
+
+// Wrap each named method on one handler's prototype.
 const installProfiler = (HandlerClass, methods) => {
   const proto = HandlerClass.prototype;
   const stats = Object.fromEntries(methods.map(m => [m, { calls: 0, ms: 0, falseReturns: 0 }]));
-  const originals = {};
-  for (const name of methods) {
-    const orig = proto[name];
-    if (typeof orig !== 'function') throw new Error(`${HandlerClass.name} has no method ${name}`);
-    originals[name] = orig;
+  const restores = methods.map((name) => {
+    if (typeof proto[name] !== 'function') {
+      throw new Error(`${HandlerClass.name} has no method ${name}`);
+    }
     const s = stats[name];
-    proto[name] = function (...callArgs) {
-      const t = performance.now();
-      let result;
-      try { result = orig.apply(this, callArgs); }
-      finally { s.ms += performance.now() - t; }
-      s.calls++;
-      if (result === false) s.falseReturns++;
-      return result;
-    };
+    return wrapMethod(proto, name, () => s);
+  });
+  return { stats, restore: () => restores.forEach(fn => fn()) };
+};
+
+// Wrap enforceConsistency once per defining prototype across all registered
+// handlers, attributing calls by concrete `this.constructor.name`.
+const installAllHandlersProfiler = (handlers) => {
+  const stats = {};
+  const wrapped = new Set();
+  const restores = [];
+  for (const HandlerClass of Object.values(handlers)) {
+    const proto = HandlerClass.prototype;
+    if (wrapped.has(proto) || !Object.hasOwn(proto, 'enforceConsistency')) continue;
+    if (typeof proto.enforceConsistency !== 'function') continue;
+    wrapped.add(proto);
+    restores.push(wrapMethod(proto, 'enforceConsistency', (self) => {
+      const name = self.constructor.name;
+      return (stats[name] ||= { calls: 0, ms: 0, falseReturns: 0 });
+    }));
   }
-  const restore = () => { for (const name of methods) proto[name] = originals[name]; };
-  return { stats, restore };
+  return { stats, restore: () => restores.forEach(fn => fn()) };
 };
 
 const main = async () => {
@@ -116,21 +151,27 @@ const main = async () => {
   if (args.help) { usage(); return; }
   if (args.listHandlers) { console.log(Object.keys(HANDLERS).sort().join('\n')); return; }
 
-  const HandlerClass = HANDLERS[args.handler];
-  if (!HandlerClass) {
+  const allHandlers = args.handler === 'all';
+  if (allHandlers && args.methods) {
+    throw new Error('--methods cannot be combined with --handler all');
+  }
+  const HandlerClass = allHandlers ? null : HANDLERS[args.handler];
+  if (!allHandlers && !HandlerClass) {
     throw new Error(`unknown handler: ${args.handler} (see --list-handlers)`);
   }
   const maxBacktracks = parseBacktrackLimit(args.maxBacktracksRaw);
   const maxSolutions = parseSolutionLimit(args.solutionsRaw);
   warnIfFirstSolution(maxSolutions);
   validateAblations(args.ablate);
-  const methods = args.methods ?? handlerMethodNames(HandlerClass);
+  const methods = allHandlers ? null : (args.methods ?? handlerMethodNames(HandlerClass));
   const puzzles = await materializePuzzles(resolvePuzzles(args.puzzles));
 
   const restoreAblations = args.ablate.length ? applyAblations(args.ablate) : null;
   try {
     for (const puzzle of puzzles) {
-      const { stats, restore } = installProfiler(HandlerClass, methods);
+      const { stats, restore } = allHandlers
+        ? installAllHandlersProfiler(HANDLERS)
+        : installProfiler(HandlerClass, methods);
       let result;
       try { result = runSolve(puzzle, { maxBacktracks, maxSolutions }); }
       finally { restore(); }
@@ -146,13 +187,15 @@ const main = async () => {
         `nodes=${c.nodesSearched} solveMs=${result.elapsedMs.toFixed(1)}${extraStr}`);
       if (args.summary) continue;
 
-      const rows = methods
-        .map(m => ({ m, ...stats[m] }))
+      const rows = Object.entries(stats)
+        .map(([label, s]) => ({ label, ...s }))
         .filter(r => r.calls > 0)
         .sort((a, b) => b.ms - a.ms);
-      console.log(['method', 'calls', 'false', 'ms(incl)', 'us/call'].join('\t'));
+      const labelCol = allHandlers ? 'handler' : 'method';
+      console.log([labelCol, 'calls', 'false', 'ms(incl)', '%solve', 'us/call'].join('\t'));
       for (const r of rows) {
-        console.log([r.m, r.calls, r.falseReturns, r.ms.toFixed(1),
+        const pct = result.elapsedMs > 0 ? (100 * r.ms / result.elapsedMs).toFixed(1) : '0.0';
+        console.log([r.label, r.calls, r.falseReturns, r.ms.toFixed(1), pct,
         (r.calls ? r.ms * 1000 / r.calls : 0).toFixed(2)].join('\t'));
       }
     }

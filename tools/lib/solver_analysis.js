@@ -14,7 +14,7 @@
 
 import { readdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ensureGlobalEnvironment } from '../../tests/helpers/test_env.js';
@@ -131,6 +131,53 @@ const resolveLadder = (spec) => {
   return buildSolutionGivenLadder(puzzle, geometry.numRows, geometry.numCols, counts);
 };
 
+// Resolve a single external file: `.js` sandbox script (deferred to
+// materializePuzzles via `scriptPath`) or raw constraint text (`.iss`/`.txt`).
+const resolveSingleFile = (absPath, { name, solution } = {}) => {
+  const ext = extname(absPath).toLowerCase();
+  const label = name ?? basename(absPath, ext);
+  const extra = solution !== undefined ? { solution } : {};
+  if (ext === '.js') return [{ name: label, scriptPath: absPath, ...extra }];
+  return [{ name: label, input: readFileSync(absPath, 'utf8').trim(), ...extra }];
+};
+
+// Expand a `.json` array manifest of selectors or `{ name?, input | file, solution? }`
+// entries. Relative `file` paths resolve against the manifest's directory.
+const resolveManifest = (absPath) => {
+  const entries = JSON.parse(readFileSync(absPath, 'utf8'));
+  if (!Array.isArray(entries)) {
+    throw new Error(`puzzle manifest must be a JSON array: ${absPath}`);
+  }
+  const manifestDir = dirname(absPath);
+  const manifestName = basename(absPath, extname(absPath));
+  return entries.flatMap((entry, i) => {
+    if (typeof entry === 'string') {
+      return entry.startsWith('file:')
+        ? resolveFilePath(entry.slice('file:'.length), manifestDir)
+        : resolvePuzzles([entry]);
+    }
+    if (!entry || typeof entry !== 'object') {
+      throw new Error(`invalid manifest entry #${i} in ${absPath}`);
+    }
+    if (entry.file !== undefined) {
+      return resolveSingleFile(resolve(manifestDir, entry.file), entry);
+    }
+    if (typeof entry.input === 'string') {
+      const extra = entry.solution !== undefined ? { solution: entry.solution } : {};
+      return [{ name: entry.name ?? `${manifestName}#${i}`, input: entry.input, ...extra }];
+    }
+    throw new Error(`manifest entry #${i} in ${absPath} needs 'input' or 'file'`);
+  });
+};
+
+// Resolve a `file:<path>` selector: `.json` manifest, `.js` script, or text.
+const resolveFilePath = (filePath, baseDir = process.cwd()) => {
+  const absPath = resolve(baseDir, filePath);
+  return extname(absPath).toLowerCase() === '.json'
+    ? resolveManifest(absPath)
+    : resolveSingleFile(absPath);
+};
+
 // Resolve a list of selectors into puzzle objects ({ name, input, solution? }).
 // A selector is one of:
 //   - a puzzle name ('Chaos Construction', 'Count Different', ...)
@@ -139,9 +186,14 @@ const resolveLadder = (spec) => {
 //   - a collections.js set name ('TAREK_ALL', 'EXTREME_KILLERS', ...) which
 //     expands to every puzzle in that set
 //   - 'input:<puzzle-string>' to solve a raw constraint string directly
+//   - 'file:<path>' for an external constraint file (.iss/.txt), sandbox script
+//     (.js), or JSON array manifest (.json)
 export const resolvePuzzles = (selectors) => selectors.flatMap((selector) => {
   if (selector.startsWith('input:')) {
     return [{ name: 'input', input: selector.slice('input:'.length) }];
+  }
+  if (selector.startsWith('file:')) {
+    return resolveFilePath(selector.slice('file:'.length));
   }
   if (selector.startsWith('ladder:')) {
     return resolveLadder(selector.slice('ladder:'.length));
@@ -152,13 +204,18 @@ export const resolvePuzzles = (selectors) => selectors.flatMap((selector) => {
   return [findExample(selector)];
 });
 
-// Resolve any script-file puzzle (`input` is a '/…/*.js' sandbox script) to the
-// constraint string it generates, replacing `input` with that string. Done once,
-// up front: the script runs outside the timed solve, and the generated
-// constraint is reused across every repeat. Non-script puzzles pass through
-// untouched. Async because sandbox scripts may await.
+// Resolve any script-file puzzle (`scriptPath` from `file:*.js`, or a
+// repo-relative '/…/*.js' `input`) to the constraint string it generates.
+// Done once, up front: the script runs outside the timed solve, and the
+// generated constraint is reused across every repeat. Non-script puzzles pass
+// through untouched. Async because sandbox scripts may await.
 export const materializePuzzles = async (puzzles) => Promise.all(
   puzzles.map(async (puzzle) => {
+    if (puzzle.scriptPath) {
+      const { scriptPath, ...rest } = puzzle;
+      const source = readFileSync(scriptPath, 'utf8');
+      return { ...rest, input: await runSandboxToConstraint(source) };
+    }
     const { input } = puzzle;
     if (typeof input === 'string' && input.startsWith('/') && input.endsWith('.js')) {
       const source = readFileSync(join(PROJECT_ROOT, input), 'utf8');
@@ -258,6 +315,11 @@ export const runSolve = (puzzle, { maxBacktracks, maxSolutions, collectSolutions
   // in. Exhaust the original search: a prefix cannot prove projected uniqueness.
   if (projectAnswer && maxSolutions !== 0) {
     throw new Error('projectAnswer requires an all-solutions search');
+  }
+  if (puzzle.scriptPath) {
+    throw new Error(
+      `script puzzle '${puzzle.scriptPath}' must be materialized before solving ` +
+      `(call materializePuzzles on resolved puzzles first)`);
   }
   const constraint = SudokuParser.parseText(resolveInput(puzzle.input));
   const geometry = constraint.getGeometry();

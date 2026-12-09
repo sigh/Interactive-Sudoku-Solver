@@ -3,8 +3,8 @@
 // benchmark_puzzles.js only A/Bs *within* one code version (ablations patch a
 // prototype at runtime). To compare two code versions you must run each version
 // in its own process from its own checkout. This runs the SAME workload twice:
-// once against the working tree, once against a clean checkout of <ref> (via a
-// throwaway git worktree), then reports per-puzzle the wall-time delta AND any
+// once against the working tree, once against a clean export of <ref> (via
+// `git archive`), then reports per-puzzle the wall-time delta AND any
 // change in the search counters.
 //
 // Two ways to read the result:
@@ -40,7 +40,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 // benchmark_puzzles.js moved tests/bench → tools/perf; resolve it per checkout
 // so A/B against a pre-move baseline still runs that ref's own copy.
@@ -73,36 +73,83 @@ const usage = () => console.log(
   `median time, plus any change in search counters. Use --repeat <n> for the median.`);
 
 // The comparable search counters (ms is excluded — it is what we measure).
-const COUNTERS = ['status', 'solutions', 'guesses', 'backtracks', 'nodesSearched'];
+// Newly added counters (e.g. constraintsProcessed) are compared only when BOTH
+// revisions report them, keeping older baseline refs compatible.
+const COUNTERS = [
+  'status', 'solutions', 'guesses', 'backtracks', 'nodesSearched',
+  'constraintsProcessed',
+];
 
 // Normalise a row's counters (types coerced so a JSON row and a TSV row compare
 // equal). `extra` holds experiment-added counters passed through by
 // benchmark_puzzles --json (absent from TSV rows and from refs predating them).
-const normCounters = (row) => ({
-  status: String(row.status),
-  solutions: Number(row.solutions),
-  guesses: Number(row.guesses),
-  backtracks: Number(row.backtracks),
-  nodesSearched: Number(row.nodesSearched),
-  extra: row.extra ?? {},
-});
+const normCounters = (row) => {
+  const out = {
+    status: String(row.status),
+    solutions: Number(row.solutions),
+    guesses: Number(row.guesses),
+    backtracks: Number(row.backtracks),
+    nodesSearched: Number(row.nodesSearched),
+    extra: row.extra ?? {},
+  };
+  if (row.constraintsProcessed !== undefined) {
+    out.constraintsProcessed = Number(row.constraintsProcessed);
+  }
+  return out;
+};
 
-// Extra counters are compared only on keys BOTH sides report: a counter that
-// exists on one side only (the ref predates the experiment, or the experiment
-// was removed) is a code-version difference, not a behaviour difference.
+// Keys present on BOTH sides (handles experiment-only extra counters and newly
+// added standard counters absent from older refs).
+const comparableCounters = (a, b) =>
+  COUNTERS.filter((k) => a[k] !== undefined && b[k] !== undefined);
 const sharedExtraKeys = (a, b) =>
   Object.keys(a.extra).filter((k) => k in b.extra);
 
 const countersEqual = (a, b) =>
-  COUNTERS.every((k) => a[k] === b[k]) &&
+  comparableCounters(a, b).every((k) => a[k] === b[k]) &&
   sharedExtraKeys(a, b).every((k) => Number(a.extra[k]) === Number(b.extra[k]));
 
 // Compact description of which counters changed, e.g. "nodesSearched 100→80".
 const countersDiff = (a, b) => [
-  ...COUNTERS.filter((k) => a[k] !== b[k]).map((k) => `${k} ${a[k]}→${b[k]}`),
+  ...comparableCounters(a, b).filter((k) => a[k] !== b[k]).map((k) => `${k} ${a[k]}→${b[k]}`),
   ...sharedExtraKeys(a, b).filter((k) => Number(a.extra[k]) !== Number(b.extra[k]))
     .map((k) => `${k} ${a.extra[k]}→${b.extra[k]}`),
 ].join(' ');
+
+const absolutizeFileSelectors = (list) => list.split(',')
+  .map((item) => {
+    const trimmed = item.trim();
+    return trimmed.startsWith('file:') ? 'file:' + resolve(trimmed.slice('file:'.length)) : item;
+  })
+  .join(',');
+
+// Resolve relative file paths before running the baseline in a temp cwd.
+const absolutizePassthrough = (args) => {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const [flag, inline] = args[i].split(/=(.*)/s);
+    const transform = flag === '--input-file' ? resolve
+      : flag === '--puzzles' ? absolutizeFileSelectors : null;
+    if (!transform || (inline === undefined && i + 1 >= args.length)) {
+      out.push(args[i]);
+    } else if (inline !== undefined) {
+      out.push(`${flag}=${transform(inline)}`);
+    } else {
+      out.push(flag, transform(args[++i]));
+    }
+  }
+  return out;
+};
+
+// Materialise `ref` into `dest` via `git archive` (read-only on `.git/`, so it
+// works inside sandboxes and leaves no worktree metadata on interrupt).
+const extractRef = (root, ref, dest) => {
+  const tar = execFileSync('git', ['archive', '--format=tar', ref], {
+    cwd: root,
+    maxBuffer: 128 * 1024 * 1024,
+  });
+  execFileSync('tar', ['-xf', '-', '-C', dest], { input: tar });
+};
 
 // Parse benchmark_puzzles.js tab-separated output (fallback for refs predating
 // --json; those older revisions still emit real TSV). Columns are looked up by
@@ -196,17 +243,17 @@ const main = () => {
 
   console.error(`current changes vs baseline ${args.ref} (${refSha})`);
 
-  // Materialise the baseline ref in a throwaway worktree so the comparison never
+  // Materialise the baseline ref in a throwaway dir so the comparison never
   // touches the working tree (which holds the change under test).
-  const wt = mkdtempSync(join(tmpdir(), 'iss-bench-'));
+  const passthrough = absolutizePassthrough(args.passthrough);
+  const baseDir = mkdtempSync(join(tmpdir(), 'iss-bench-'));
   let base, head;
   try {
-    execFileSync('git', ['worktree', 'add', '--detach', '--quiet', wt, args.ref], { cwd: root });
-    base = run(wt, args.passthrough);
-    head = run(root, args.passthrough);
+    extractRef(root, args.ref, baseDir);
+    base = run(baseDir, passthrough);
+    head = run(root, passthrough);
   } finally {
-    try { execFileSync('git', ['worktree', 'remove', '--force', wt], { cwd: root }); } catch { /* best effort */ }
-    rmSync(wt, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
   }
 
   // One row per puzzle. ref_ms / cur_ms are the best (min) times for the baseline
