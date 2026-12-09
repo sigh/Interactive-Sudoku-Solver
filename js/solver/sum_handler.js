@@ -3,8 +3,53 @@ const { LookupTables } = await import('./lookup_tables.js' + self.VERSION_PARAM)
 const { SudokuConstraintHandler, HandlerUtil, InvalidConstraintError } = await import('./handlers.js' + self.VERSION_PARAM);
 const { GEOMETRY_MAX, GEOMETRY_9x9 } = await import('../cell_geometry.js' + self.VERSION_PARAM);
 
-// Scratch for the cell -> index map in Sum.initialize.
+// Handler flags.
+const FLAG_ONLY_ABS_UNIT_COEFF = 0b1;
+const FLAG_CAGE = 0b10;
+
+// Packed exclusionGroupId layout (Int16):
+// - bits 0..7:  coeffGroupIndex (max 256)
+// - bits 8..11: exclusionGroupIndex (max 15 cells per coeff group)
+// - bits 13..15: coefficient shape flags (bit 15 makes negative coeffs < 0)
+const GROUP_HAS_UNIT_COEFF = 1 << 13;
+const GROUP_HAS_ABS_UNIT_COEFF = 1 << 14;
+const GROUP_HAS_NEGATIVE_COEFF = -1 << 15;
+const COEFF_GROUP_MASK = (1 << 8) - 1;
+
+const makeExclusionGroupId = (coeffGroupIndex, exclusionGroupIndex, coeff) => {
+  let exclusionGroupId = coeffGroupIndex | (exclusionGroupIndex << 8);
+  if (coeff === 1) exclusionGroupId |= GROUP_HAS_UNIT_COEFF;
+  if (Math.abs(coeff) === 1) exclusionGroupId |= GROUP_HAS_ABS_UNIT_COEFF;
+  if (coeff < 0) exclusionGroupId |= GROUP_HAS_NEGATIVE_COEFF;
+  return exclusionGroupId;
+};
+
+// Shared scratch buffers so enforcement doesn't allocate at runtime.
 let cellIndexScratch = new Uint16Array(0);
+let seenMinMaxsBuffer = new Uint32Array(GEOMETRY_MAX.numGridCells);
+const exclusionIdsBuffer = new Int16Array(3);
+const reversedCellsBuffer = new Uint16Array(3);
+// Buffers sized to 2 and 3 for _enforceFewRemainingCells() so downstream
+// helpers (e.g. enforceRequiredValueExclusions) can rely on array length.
+const cellBuffers = [null, null, new Uint16Array(2), new Uint16Array(3)];
+// Buffers for _restrictCellsSingleExclusionGroup (cages are <= 15 cells).
+const sortedCellsBuffer = new Uint32Array(16);
+const uniqueCellsBuffer = new Uint32Array(16);
+const uniqueCellPossibilitiesBuffer = new Uint16Array(16);
+
+const restrictCellsAndQueue = (grid, cells, keepMask, pQueue) => {
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    const value = grid[cell];
+    const restricted = value & keepMask;
+    if (restricted !== value) {
+      if (!restricted) return false;
+      grid[cell] = restricted;
+      pQueue.addForCell(cell);
+    }
+  }
+  return true;
+};
 
 // Enforces a weighted linear equation `Σ coeff·value = sum` over the cells
 // (killer cages, arithmetic sums, equalities). See sum.md for the full
@@ -20,8 +65,9 @@ export class Sum extends SudokuConstraintHandler {
   _sumData = null;
   _flags = 0;
 
-  static _FLAG_ONLY_ABS_UNIT_COEFF = 0b1;
-  static _FLAG_CAGE = 0b10;
+  // Exposed for unit tests.
+  static _FLAG_CAGE = FLAG_CAGE;
+  static _COEFF_GROUP_MASK = COEFF_GROUP_MASK;
 
   static makeEqual(cells0, cells1) {
     // Make cell0 the longer array, as it will be the positive cells.
@@ -50,55 +96,45 @@ export class Sum extends SudokuConstraintHandler {
       if (coeffs.length !== cells.length) {
         throw new InvalidConstraintError('Invalid number of Sum coefficients: ' + coeffs.length);
       }
-      if (!coeffs.every(c => Number.isInteger(c))) {
-        throw new InvalidConstraintError('Sum coefficients must be integers');
-      }
-      if (!coeffs.every(c => Math.abs(c) <= 100)) {
-        throw new InvalidConstraintError(
-          'Sum coefficients must be between -100 and 100');
-      }
 
-      // If there are duplicates, then update the coefficients.
-      // Not as efficient as it could be, but this is a rare case.
-      if (new Set(cells).size !== cells.length) {
-        const cellMap = new Map();
-        for (let i = 0; i < cells.length; i++) {
-          const cell = cells[i];
-          cellMap.set(
-            cell, (cellMap.get(cell) || 0) + coeffs[i]);
-        }
-        cells = [...cellMap.keys()];
-        coeffs = cells.map(c => cellMap.get(c));
-      }
-
-      // Remove cells whose coefficients are zero (e.g. from cancellation,
-      // or explicitly passed in).
-      if (coeffs.some(c => c === 0)) {
-        cells = cells.filter((_, i) => coeffs[i] !== 0);
-        coeffs = coeffs.filter(c => c !== 0);
-      }
-
-      // Group coefficients by value.
-      coeffGroups = [];
-      const coeffMap = new MultiMap();
+      // Validate coefficients and combine any duplicate cells.
+      const cellMap = new Map();
       for (let i = 0; i < cells.length; i++) {
-        coeffMap.add(coeffs[i], cells[i]);
+        const coeff = coeffs[i];
+        if (!Number.isInteger(coeff)) {
+          throw new InvalidConstraintError('Sum coefficients must be integers');
+        }
+        if (Math.abs(coeff) > 100) {
+          throw new InvalidConstraintError(
+            'Sum coefficients must be between -100 and 100');
+        }
+        const cell = cells[i];
+        cellMap.set(cell, (cellMap.get(cell) || 0) + coeff);
       }
-      for (let [coeff, coeffCells] of coeffMap) {
+
+      // Remove zero-coefficient cells (e.g. from cancellation or explicit
+      // zeros) and group the rest by coefficient.
+      cells = [];
+      const coeffMap = new MultiMap();
+      for (const [cell, coeff] of cellMap) {
+        if (coeff === 0) continue;
+        cells.push(cell);
+        coeffMap.add(coeff, cell);
+      }
+
+      coeffGroups = [];
+      for (const [coeff, coeffCells] of coeffMap) {
+        insertionSortInts(coeffCells);
         coeffGroups.push({ coeff, cells: coeffCells, exclusionGroups: [] });
       }
-
-      // Sort groups (largest |coeff| first) and cells for consistent dedupId
-      // and exclusion cell performance.
+      // Sort groups (largest |coeff| first) for consistent dedupId and pruning.
       coeffGroups.sort(
         (a, b) => Math.abs(b.coeff) - Math.abs(a.coeff) || b.coeff - a.coeff);
-      for (const g of coeffGroups) insertionSortInts(g.cells);
     }
 
     super(cells);
     this._rawSum = +sum;
     this._coeffGroups = coeffGroups;
-
   }
 
   static DEDUPES = true;
@@ -143,29 +179,6 @@ export class Sum extends SudokuConstraintHandler {
     return Math.max(numValues * 2 - this.cells.length, numValues);
   }
 
-  static _GROUP_HAS_UNIT_COEFF = 1 << 13;
-  static _GROUP_HAS_ABS_UNIT_COEFF = 1 << 14;
-  // Note: This is set up so the value is negative in 16 bits.
-  static _GROUP_HAS_NEGATIVE_COEFF = -1 << 15;
-  static _COEFF_GROUP_MASK = (1 << 8) - 1;
-
-  static _makeExclusionGroupId(coeffGroupIndex, exclusionGroupIndex, coeff) {
-    // Coefficient index is 8 bits (max 256, one per grid cell).
-    // Exclusion group index is 4 bits (max 15 cells per coeff group).
-    // The last 4 bits are for flags.
-    let exclusionGroupId = coeffGroupIndex | (exclusionGroupIndex << 8);
-    if (coeff === 1) {
-      exclusionGroupId |= this._GROUP_HAS_UNIT_COEFF;
-    }
-    if (Math.abs(coeff) === 1) {
-      exclusionGroupId |= this._GROUP_HAS_ABS_UNIT_COEFF;
-    }
-    if (coeff < 0) {
-      exclusionGroupId |= this._GROUP_HAS_NEGATIVE_COEFF;
-    }
-    return exclusionGroupId;
-  }
-
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     this._sumData = SumData.get(geometry.numValues);
 
@@ -175,6 +188,8 @@ export class Sum extends SudokuConstraintHandler {
         (s, g) => s + g.coeff * g.cells.length, 0);
       this._sum -= geometry.valueOffset * coeffSum;
     }
+
+    if (!Number.isInteger(this._sum)) return false;
 
     // 0-cell handlers are trivially satisfiable iff sum is 0.
     if (this.cells.length === 0) return this._sum === 0;
@@ -193,10 +208,10 @@ export class Sum extends SudokuConstraintHandler {
         const g = this._coeffGroups[i];
         if (g.cells.length <= MAX_GROUP_SIZE) continue;
 
-        const cellSet = new Set(g.cells);
         const egs = g.exclusionGroups;
+        let remaining = g.cells.length;
 
-        while (cellSet.size > MAX_GROUP_SIZE) {
+        while (remaining > MAX_GROUP_SIZE) {
           // We want to keep exclusion groups together.
           let newCells = [];
           let newEgs = [];
@@ -206,17 +221,16 @@ export class Sum extends SudokuConstraintHandler {
             newEgs.push(eg);
           }
           if (newCells.length === 0) {
-            // This can only happen when the last exclusion group is exactly 16
-            // cells.
+            // The last exclusion group itself exceeds MAX_GROUP_SIZE.
             const eg = egs[egs.length - 1];
             newCells = eg.splice(0, MAX_GROUP_SIZE);
             newEgs = [newCells];
           }
           this._coeffGroups.push({ coeff: g.coeff, cells: newCells, exclusionGroups: newEgs });
-          newCells.forEach(c => cellSet.delete(c));
+          remaining -= newCells.length;
         }
 
-        g.cells = [...cellSet];
+        g.cells = egs.flat();
       }
 
       // Coefficients must stay sorted from largest to smallest (absolute value).
@@ -240,8 +254,7 @@ export class Sum extends SudokuConstraintHandler {
       for (let i = 0; i < this._coeffGroups.length; i++) {
         const { exclusionGroups, coeff } = this._coeffGroups[i];
         for (let j = 0; j < exclusionGroups.length; j++) {
-          const exclusionGroupId = this.constructor._makeExclusionGroupId(
-            i, j, coeff);
+          const exclusionGroupId = makeExclusionGroupId(i, j, coeff);
           for (const cell of exclusionGroups[j]) {
             const index = cellLookup[cell];
             this._exclusionGroupIds[index] = exclusionGroupId;
@@ -251,43 +264,32 @@ export class Sum extends SudokuConstraintHandler {
     }
 
     if (this._coeffGroups.every(g => Math.abs(g.coeff) === 1)) {
-      this._flags |= this.constructor._FLAG_ONLY_ABS_UNIT_COEFF;
+      this._flags |= FLAG_ONLY_ABS_UNIT_COEFF;
     }
     if (
       this.onlyUnitCoeffs()
       && this._coeffGroups.length === 1
       && this._coeffGroups[0].exclusionGroups.length === 1) {
-      this._flags |= this.constructor._FLAG_CAGE;
+      this._flags |= FLAG_CAGE;
     }
 
     this._cellExclusions = cellExclusions;
 
     // Ensure the shared scratch buffer is large enough.
-    if (this.constructor._seenMinMaxs.length < this.cells.length) {
-      this.constructor._seenMinMaxs = new Uint32Array(this.cells.length);
+    if (seenMinMaxsBuffer.length < this.cells.length) {
+      seenMinMaxsBuffer = new Uint32Array(this.cells.length);
     }
 
-    // Check for valid sums.
-    const sum = this._sum;
-    if (!Number.isInteger(sum)) return false;
-    if ((this._flags & this.constructor._FLAG_CAGE) && sum > this._sumData.maxCageSum) {
+    if ((this._flags & FLAG_CAGE) && this._sum > this._sumData.maxCageSum) {
       return false;
     }
 
     return true;
   }
 
-  static _exclusionIdsBuffer = new Int16Array(3);
-  static _reversedCellsBuffer = new Uint16Array(3);
-  // Create a cellBuffer for each possible number of unfixed cells that
-  // _enforceFewRemainingCells() can be called with.
-  // This allows calls to functions like restrictCellsSingleExclusionGroup()
-  // to rely on the array length.
-  static _cellBuffers = [...Array(4).keys()].map(i => new Uint16Array(i));
-
   // Determines if _enforceFewRemainingCells() can be run.
   _hasFewRemainingCells(numUnfixed) {
-    if (this._flags & this.constructor._FLAG_ONLY_ABS_UNIT_COEFF) {
+    if (this._flags & FLAG_ONLY_ABS_UNIT_COEFF) {
       return numUnfixed <= (this._sumData.pairwiseSums ? 3 : 2);
     } else {
       // Treat this as a special case as we can handle any coefficients.
@@ -303,18 +305,17 @@ export class Sum extends SudokuConstraintHandler {
       const v = grid[cell];
       if (!(v & (v - 1))) continue;
 
-
       // We have found the single unfixed value.
       // Enforce it to the required value and return.
       const exclusionGroupId = this._exclusionGroupIds[i];
       // Fast path for c=1 and c=-1, otherwise the general case.
-      if (exclusionGroupId & this.constructor._GROUP_HAS_UNIT_COEFF) {
+      if (exclusionGroupId & GROUP_HAS_UNIT_COEFF) {
         return targetSum > 0 && !!(grid[cell] = v & (1 << (targetSum - 1)));
-      } else if (exclusionGroupId & this.constructor._GROUP_HAS_ABS_UNIT_COEFF) {
+      } else if (exclusionGroupId & GROUP_HAS_ABS_UNIT_COEFF) {
         return targetSum < 0 && !!(grid[cell] = v & (1 << (-targetSum - 1)));
       } else {
         const coeff = this._coeffGroups[
-          exclusionGroupId & this.constructor._COEFF_GROUP_MASK].coeff;
+          exclusionGroupId & COEFF_GROUP_MASK].coeff;
         if (targetSum % coeff) return false;
         const targetValue = targetSum / coeff | 0;
         return targetValue > 0 && !!(grid[cell] = v & LookupTables.fromValue(targetValue));
@@ -452,8 +453,7 @@ export class Sum extends SudokuConstraintHandler {
       return this._enforceOneRemainingCell(grid, targetSum);
     }
 
-    const cellBuffer = this.constructor._cellBuffers[numUnfixed];
-    const exclusionIdsBuffer = this.constructor._exclusionIdsBuffer;
+    const cellBuffer = cellBuffers[numUnfixed];
 
     // Track how many cells are reversed, for handing negative cells.
     //
@@ -482,8 +482,8 @@ export class Sum extends SudokuConstraintHandler {
         if (exclusionGroupId < 0) {
           grid[c] = this._sumData.lookupTables.reverse[v];
           targetSum += (this._sumData.numValues + 1);
-          this.constructor._reversedCellsBuffer[numReversed++] = c;
-        } else if (!(exclusionGroupId & this.constructor._GROUP_HAS_UNIT_COEFF)) {
+          reversedCellsBuffer[numReversed++] = c;
+        } else if (!(exclusionGroupId & GROUP_HAS_UNIT_COEFF)) {
           throw new Error('enforceFewRemainingCells only handles +-1 coefficients');
         }
 
@@ -500,7 +500,7 @@ export class Sum extends SudokuConstraintHandler {
 
     // Un-reverse the reversed cells.
     for (let i = 0; i < numReversed; i++) {
-      const c = this.constructor._reversedCellsBuffer[i];
+      const c = reversedCellsBuffer[i];
       grid[c] = this._sumData.lookupTables.reverse[grid[c]];
     }
 
@@ -543,38 +543,19 @@ export class Sum extends SudokuConstraintHandler {
       // NOTE: ~option may have bits outside allValues, but this is harmless:
       // values1 only contains bits within allValues (set1 cells are restricted
       // to the containing region's values), so the extra bits don't affect
-      // valuesToRemove1 = values1 & ~possibilities1.
+      // values1 & ~possibilities1 or grid[cell] & possibilities1.
       possibilities1 |= ~option & includeOption;
     }
     if (!possibilities0) return false;
 
     // Remove any values that aren't part of any solution.
-    // Same as for sum handler.
-    const valuesToRemove0 = values0 & ~possibilities0;
-    if (valuesToRemove0) {
-      for (let i = 0; i < set0.length; i++) {
-        const cell = set0[i];
-        const value = grid[cell];
-        if (value & valuesToRemove0) {
-          const restricted = value & ~valuesToRemove0;
-          if (!restricted) return false;
-          grid[cell] = restricted;
-          pQueue.addForCell(cell);
-        }
-      }
+    if ((values0 & ~possibilities0) &&
+      !restrictCellsAndQueue(grid, set0, possibilities0, pQueue)) {
+      return false;
     }
-    const valuesToRemove1 = values1 & ~possibilities1;
-    if (valuesToRemove1) {
-      for (let i = 0; i < set1.length; i++) {
-        const cell = set1[i];
-        const value = grid[cell];
-        if (value & valuesToRemove1) {
-          const restricted = value & ~valuesToRemove1;
-          if (!restricted) return false;
-          grid[cell] = restricted;
-          pQueue.addForCell(cell);
-        }
-      }
+    if ((values1 & ~possibilities1) &&
+      !restrictCellsAndQueue(grid, set1, possibilities1, pQueue)) {
+      return false;
     }
 
     // NOTE: Seems like require uniques doesn't help much here.
@@ -632,18 +613,10 @@ export class Sum extends SudokuConstraintHandler {
     return true;
   }
 
-  // Scratch buffers for reuse so we don't have to create arrays at runtime.
-  static _seenMinMaxs = new Uint32Array(GEOMETRY_MAX.numGridCells);
-  // Buffers for _restrictCellsSingleExclusionGroup. Cages are limited to 15
-  // cells (MAX_GROUP_SIZE).
-  static _sortedCellsBuffer = new Uint32Array(16);
-  static _uniqueCellsBuffer = new Uint32Array(16);
-  static _uniqueCellPossibilitiesBuffer = new Uint16Array(16);
-
   // Restricts cell values to only the ranges that are possible taking into
   // account uniqueness constraints between values.
   _restrictCellsWithCoefficients(grid, sum, coeffGroups) {
-    let seenMinMaxs = this.constructor._seenMinMaxs;
+    const seenMinMaxs = seenMinMaxsBuffer;
     let strictMin = 0;
     let strictMax = 0;
 
@@ -714,12 +687,8 @@ export class Sum extends SudokuConstraintHandler {
     index = 0;
     for (let i = 0; i < coeffGroups.length; i++) {
       let { coeff, exclusionGroups } = coeffGroups[i];
-      // TODO: Can we be even more restrictive by subtracting the min set size.
-      //       This didn't seem to work. Why?
-      //       Also consider if the check below should use > instead.
-      //       This also interacts with the bounds on the mask generation.
       const dofLim = (numValues - 1) * Math.abs(coeff);
-      // If dofLim is too small, then we can stop, because the ceoffs are
+      // If dofLim is too small, then we can stop, because the coeffs are
       // ordered from largest to smallest.
       if (minDof >= dofLim && maxDof >= dofLim) break;
 
@@ -766,8 +735,8 @@ export class Sum extends SudokuConstraintHandler {
         // the mask to the values in the set.
         if (~valueMask & allValues) {
           const set = exclusionGroups[s];
-          for (let i = 0; i < set.length; i++) {
-            if (!(grid[set[i]] &= valueMask)) {
+          for (let j = 0; j < set.length; j++) {
+            if (!(grid[set[j]] &= valueMask)) {
               return false;
             }
           }
@@ -817,9 +786,9 @@ export class Sum extends SudokuConstraintHandler {
     //   of these may have fewer values between them than cells.
     // - uniqueCells: cells holding a unique value (packed with the cell). In
     //   any option containing such a value, the cell must take it.
-    const sortedCells = this.constructor._sortedCellsBuffer;
-    const uniqueCells = this.constructor._uniqueCellsBuffer;
-    const uniqueCellPossibilities = this.constructor._uniqueCellPossibilitiesBuffer;
+    const sortedCells = sortedCellsBuffer;
+    const uniqueCells = uniqueCellsBuffer;
+    const uniqueCellPossibilities = uniqueCellPossibilitiesBuffer;
     let numSortedCells = 0;
     let numUniqueCells = 0;
     for (let i = 0; i < numCells; i++) {
@@ -893,16 +862,10 @@ export class Sum extends SudokuConstraintHandler {
       }
     }
 
-    // Only enforce required value exclusions if we have pairwise exclusions
-    // passed in.
-    if (!this._cellExclusions) return true;
-
     const nonUniqueRequired = requiredUnfixed & nonUniqueValues;
     if (nonUniqueRequired) {
-      if (!HandlerUtil.enforceRequiredValueExclusions(
-        grid, cells, nonUniqueRequired, this._cellExclusions, pQueue)) {
-        return false;
-      }
+      return HandlerUtil.enforceRequiredValueExclusions(
+        grid, cells, nonUniqueRequired, this._cellExclusions, pQueue);
     }
 
     return true;
@@ -929,18 +892,21 @@ export class Sum extends SudokuConstraintHandler {
 
       numUnfixed -= rangeInfoSum >>> 24;
 
+      const gMax = rangeInfoSum & 0xff;
+      const gMin = (rangeInfoSum >> 8) & 0xff;
+      const gFixed = (rangeInfoSum >> 16) & 0xff;
       if (coeff === 1) {
-        maxSum += (rangeInfoSum & 0xff);
-        minSum += ((rangeInfoSum >> 8) & 0xff);
-        fixedSum += ((rangeInfoSum >> 16) & 0xff);
+        maxSum += gMax;
+        minSum += gMin;
+        fixedSum += gFixed;
       } else if (coeff < 0) {
-        maxSum += coeff * ((rangeInfoSum >> 8) & 0xff);
-        minSum += coeff * (rangeInfoSum & 0xff);
-        fixedSum += coeff * ((rangeInfoSum >> 16) & 0xff);
+        maxSum += coeff * gMin;
+        minSum += coeff * gMax;
+        fixedSum += coeff * gFixed;
       } else {
-        maxSum += coeff * (rangeInfoSum & 0xff);
-        minSum += coeff * ((rangeInfoSum >> 8) & 0xff);
-        fixedSum += coeff * ((rangeInfoSum >> 16) & 0xff);
+        maxSum += coeff * gMax;
+        minSum += coeff * gMin;
+        fixedSum += coeff * gFixed;
       }
     }
 
@@ -976,7 +942,7 @@ export class Sum extends SudokuConstraintHandler {
       for (let g = 0; g < coeffGroups.length; g++) {
         const { coeff, cells } = coeffGroups[g];
         const dofLim = numValues * Math.abs(coeff);
-        // If dofLim is too small, then we can stop, because the ceoffs are
+        // If dofLim is too small, then we can stop, because the coeffs are
         // ordered from largest to smallest.
         if (sumMinusMin >= dofLim && maxMinusSum >= dofLim) break;
 
@@ -994,15 +960,9 @@ export class Sum extends SudokuConstraintHandler {
     // If _enforceFewRemainingCells has run, then we've already done all we can.
     if (hasFewUnfixed) return true;
 
-    if (this._flags & this.constructor._FLAG_CAGE) {
-      if (!this._restrictCellsSingleExclusionGroup(
-        grid, this._sum, this.cells, pQueue)) return false;
-    } else {
-      if (!this._restrictCellsWithCoefficients(
-        grid, sum, this._coeffGroups)) return false;
-    }
-
-    return true;
+    return (this._flags & FLAG_CAGE)
+      ? this._restrictCellsSingleExclusionGroup(grid, sum, this.cells, pQueue)
+      : this._restrictCellsWithCoefficients(grid, sum, coeffGroups);
   }
 }
 

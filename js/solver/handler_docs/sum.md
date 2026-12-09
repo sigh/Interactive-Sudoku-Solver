@@ -307,8 +307,8 @@ viable only if its *complement* can also be placed in the remaining house cells.
 
 - **Shared, memoized tables.** All lookup tables are in `SumData`, fetched by
   `SumData.get(numValues)` and memoized, so every sum handler on a grid shares one
-  copy. Scratch buffers (`_seenMinMaxs`, the small fixed-size cell/exclusion
-  buffers for §6) are static and grown as needed.
+  copy. Scratch buffers (`seenMinMaxsBuffer`, the small fixed-size cell/exclusion
+  buffers for §6) are module-scoped and grown as needed.
 - **15-cell groups.** Splitting oversized coefficient groups (keeping exclusion
   groups together) is what keeps the §2.2 lane arithmetic valid; it is a
   representation detail, not a semantic one.
