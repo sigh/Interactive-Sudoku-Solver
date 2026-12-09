@@ -364,12 +364,14 @@ export class Sum extends SudokuConstraintHandler {
     let v1 = grid[cells[1]];
     let v2 = grid[cells[2]];
 
-    if (exclusionIds[0] === exclusionIds[1] && exclusionIds[0] === exclusionIds[2]) {
+    const allDistinct =
+      exclusionIds[0] === exclusionIds[1] && exclusionIds[0] === exclusionIds[2];
+    if (allDistinct) {
       // All values must be distinct. Check each value against the other two
       // cells with that value removed.
-      v2 = this._removeUnsupportedValues(v0, v1, v2, sum);
-      v1 = this._removeUnsupportedValues(v0, v2, v1, sum);
-      v0 = this._removeUnsupportedValues(v1, v2, v0, sum);
+      if (!(v2 = this._removeUnsupportedValues(v0, v1, v2, sum))) return false;
+      if (!(v1 = this._removeUnsupportedValues(v0, v2, v1, sum))) return false;
+      if (!(v0 = this._removeUnsupportedValues(v1, v2, v0, sum))) return false;
     } else {
       // Find each set of pairwise sums.
       const numValues = this._sumData.numValues;
@@ -398,9 +400,8 @@ export class Sum extends SudokuConstraintHandler {
       v2 &= reverse[((sums2 << numValues) >> shift) & allValues];
       v1 &= reverse[((sums1 << numValues) >> shift) & allValues];
       v0 &= reverse[((sums0 << numValues) >> shift) & allValues];
+      if (!(v0 && v1 && v2)) return false;
     }
-
-    if (!(v0 && v1 && v2)) return false;
 
     grid[cells[0]] = v0;
     grid[cells[1]] = v1;
@@ -408,11 +409,12 @@ export class Sum extends SudokuConstraintHandler {
 
     // Values required by the total can be removed from common peers.
     // All three cells must be distinct and have unreflected domains.
-    const required = this._sumData.requiredTripleValues[sum];
-    if (required && exclusionIds[0] >= 0 && exclusionIds[0] === exclusionIds[1] &&
-      exclusionIds[0] === exclusionIds[2]) {
-      return HandlerUtil.enforceRequiredValueExclusions(
-        grid, cells, required, this._cellExclusions, pQueue);
+    if (allDistinct && exclusionIds[0] >= 0) {
+      const required = this._sumData.requiredTripleValues[sum];
+      if (required) {
+        return HandlerUtil.enforceRequiredValueExclusions(
+          grid, cells, required, this._cellExclusions, pQueue);
+      }
     }
 
     return true;
@@ -483,11 +485,8 @@ export class Sum extends SudokuConstraintHandler {
           grid[c] = this._sumData.lookupTables.reverse[v];
           targetSum += (this._sumData.numValues + 1);
           reversedCellsBuffer[numReversed++] = c;
-        } else if (!(exclusionGroupId & GROUP_HAS_UNIT_COEFF)) {
-          throw new Error('enforceFewRemainingCells only handles +-1 coefficients');
         }
-
-        j++;
+        if (++j === numUnfixed) break;
       }
     }
 
@@ -533,12 +532,13 @@ export class Sum extends SudokuConstraintHandler {
 
     // Use the value mask of the containing region so that the complement is
     // computed within the correct value space.
-    const allValues = this._complementValueMask;
+    const notValues0 = ~values0;
+    const notValues1 = ~values1 & this._complementValueMask;
     for (let j = 0; j < cageSums.length; j++) {
       const option = cageSums[j];
-      // Branchlessly check that the option is consistent with both set1 and
-      // set0.
-      const includeOption = -(!(option & ~values0) & !(~option & ~values1 & allValues));
+      // Branchlessly check that the option is consistent with both set0 and
+      // set1.
+      const includeOption = -!((option & notValues0) | (~option & notValues1));
       possibilities0 |= option & includeOption;
       // NOTE: ~option may have bits outside allValues, but this is harmless:
       // values1 only contains bits within allValues (set1 cells are restricted
@@ -933,7 +933,7 @@ export class Sum extends SudokuConstraintHandler {
         return false;
       }
     } else {
-      const numValues = this._sumData.numValues;
+      const maxRange = this._sumData.numValues - 1;
       // Restrict the possible range of values in each cell based on whether they
       // will cause the sum to be too large or too small.
       const sumMinusMin = sum - minSum;
@@ -941,7 +941,7 @@ export class Sum extends SudokuConstraintHandler {
 
       for (let g = 0; g < coeffGroups.length; g++) {
         const { coeff, cells } = coeffGroups[g];
-        const dofLim = numValues * Math.abs(coeff);
+        const dofLim = maxRange * Math.abs(coeff);
         // If dofLim is too small, then we can stop, because the coeffs are
         // ordered from largest to smallest.
         if (sumMinusMin >= dofLim && maxMinusSum >= dofLim) break;
@@ -1027,45 +1027,34 @@ class SumData {
       if (numValues > GEOMETRY_9x9.numValues) return;
       const table = new Uint16Array(combinations * combinations);
 
-      for (let i = 0; i < combinations; i++) {
-        for (let j = i; j < combinations; j++) {
-          let result = 0;
-          for (let k = 1; k <= numValues; k++) {
-            // Check if j contains k.
-            const kInJ = (j >> (k - 1)) & 1;
-            if (kInJ) {
-              // Add k to all values in i.
-              let s = i << k;
-              // Remove 2*k, as we require the values to be unique.
-              s &= ~(1 << (2 * k - 1));
-              // Store s-2, so we don't overrun 16 bits.
-              // (Note, we have an extra one from the sum already).
-              s >>= 2;
-              result |= s;
-            }
-          }
-          table[(i << numValues) | j] = table[(j << numValues) | i] = result;
+      for (let i = 1; i < combinations; i++) {
+        const row = i << numValues;
+        // Seed single-value columns: add k to all values in i except k itself,
+        // then shift right by 2 so sums fit in 16 bits.
+        for (let k = 1; k <= numValues; k++) {
+          const bit = 1 << (k - 1);
+          table[row | bit] = ((i & ~bit) << k) >> 2;
+        }
+        // Build multi-value columns by ORing subsets.
+        for (let j = 3; j < combinations; j++) {
+          const rest = j & (j - 1);
+          if (rest) table[row | j] = table[row | rest] | table[row | (j ^ rest)];
         }
       }
 
       return table;
     })();
 
-    // Store the sum of a+a for all combinations of a.
+    // Store the sum of a+a for all combinations of a (only used with pairwiseSums).
     this.doubles = (() => {
+      if (numValues > GEOMETRY_9x9.numValues) return;
       const table = new Uint32Array(combinations);
 
-      for (let j = 0; j < combinations; j++) {
-        let result = 0;
-        for (let k = 1; k <= numValues; k++) {
-          // Check if j contains k.
-          const kInJ = (j >> (k - 1)) & 1;
-          if (kInJ) {
-            const s = 1 << (2 * k - 1);
-            result |= s;
-          }
-        }
-        table[j] = result;
+      for (let k = 1; k <= numValues; k++) {
+        table[1 << (k - 1)] = 1 << (2 * k - 1);
+      }
+      for (let j = 1; j < combinations; j++) {
+        table[j] = table[j & (j - 1)] | table[j & -j];
       }
       return table;
     })();

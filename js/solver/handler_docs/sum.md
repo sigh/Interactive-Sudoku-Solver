@@ -178,10 +178,10 @@ coefficient flips which end is the minimum, hence the swap.
 reaching `sum` (each kept value can be completed by putting the other cells inside
 their own ranges to make up the difference) and removes only values that violate
 the interval bound for *every* completion. This achieves bounds consistency on the
-equation. The early `break` in the dispatcher — stop once both slacks exceed
-`numValues · |coeff|` — is valid because past that point the cell's whole range
-fits within the slack and nothing can be removed; the descending coefficient order
-guarantees all later groups also clear the bound.
+equation. The early `break` in the dispatcher — stop once both slacks reach
+`(numValues − 1) · |coeff|` — is valid because past that point the cell's whole
+range fits within the slack and nothing can be removed; the descending
+coefficient order guarantees all later groups also clear the bound.
 
 ## 5. Uniqueness-Aware Tightening
 
