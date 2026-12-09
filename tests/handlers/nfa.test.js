@@ -21,9 +21,12 @@ const findStartingStateIndex = (cnfa) => {
   throw new Error('No starting state found');
 };
 
+const getTransitions = (cnfa, stateIndex) => cnfa.transitionEntries.subarray(
+  cnfa.transitionOffsets[stateIndex], cnfa.transitionOffsets[stateIndex + 1]);
+
 const getNextStates = (cnfa, stateIndex, value) => {
   const transitionMask = valueMask(value);
-  const transitions = cnfa.transitionLists[stateIndex];
+  const transitions = getTransitions(cnfa, stateIndex);
   const nextStates = [];
   for (let i = 0; i < transitions.length; i++) {
     const entry = transitions[i];
@@ -84,7 +87,7 @@ await runTest('compressNFA should combine symbol masks for same target state', (
   const cnfa = compressNFA(nfa);
 
   const start = findStartingStateIndex(cnfa);
-  const transitions = cnfa.transitionLists[start];
+  const transitions = getTransitions(cnfa, start);
 
   // Should have a single transition entry with mask covering both 1 and 2
   assert.equal(transitions.length, 1, 'should combine into single transition');
@@ -98,7 +101,7 @@ await runTest('compressNFA should use compact transition entry format', () => {
   const cnfa = compressNFA(nfa);
 
   const start = findStartingStateIndex(cnfa);
-  const transitions = cnfa.transitionLists[start];
+  const transitions = getTransitions(cnfa, start);
 
   // Verify entry format: [state: 16 bits, mask: 16 bits]
   const entry = transitions[0];

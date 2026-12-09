@@ -2,11 +2,14 @@ const { SudokuConstraintHandler, InvalidConstraintError } = await import('./hand
 const { BitSet } = await import('../util.js' + self.VERSION_PARAM);
 
 class CompressedNFA {
-  constructor(numStates, acceptingStates, startingStates, transitionLists, numSymbols) {
+  constructor(
+    numStates, acceptingStates, startingStates,
+    transitionEntries, transitionOffsets, numSymbols) {
     this.numStates = numStates;
     this.acceptingStates = acceptingStates;
     this.startingStates = startingStates;
-    this.transitionLists = transitionLists;
+    this.transitionEntries = transitionEntries;
+    this.transitionOffsets = transitionOffsets;
     this.numSymbols = numSymbols;
   }
 
@@ -38,15 +41,16 @@ export const compressNFA = (nfa) => {
     startingStates.add(id);
   }
 
-  // Build transition lists with compressed entries.
-  // For each state, group targets by state and combine symbol masks.
-  const transitionListsRaw = [];
-  let totalTransitions = 0;
+  // Build a flat CSR table of compressed transitions: for each state, group
+  // targets and combine symbol masks.
+  const transitionOffsets = new Uint32Array(numStates + 1);
+  const rawEntries = [];
 
   for (let stateId = 0; stateId < numStates; stateId++) {
     if (nfa.isAccepting(stateId)) {
       acceptingStates.add(stateId);
     }
+    transitionOffsets[stateId] = rawEntries.length;
 
     const stateTransitions = nfa.getStateTransitions(stateId);
     const targetMasks = new Map();
@@ -60,35 +64,18 @@ export const compressNFA = (nfa) => {
       }
     }
 
-    const transitionList = [];
     for (const [target, mask] of targetMasks) {
-      transitionList.push(CompressedNFA.makeTransitionEntry(mask, target));
+      rawEntries.push(CompressedNFA.makeTransitionEntry(mask, target));
     }
-    transitionListsRaw.push(transitionList);
-    totalTransitions += transitionList.length;
   }
-
-  // Flatten into a single backing array for memory efficiency.
-  const transitionBackingArray = new Uint32Array(totalTransitions);
-  const transitionLists = [];
-  let transitionOffset = 0;
-
-  for (let i = 0; i < numStates; i++) {
-    const rawList = transitionListsRaw[i];
-    const numTransitions = rawList.length;
-    const transitionList = transitionBackingArray.subarray(
-      transitionOffset,
-      transitionOffset + numTransitions);
-    transitionOffset += numTransitions;
-    transitionList.set(rawList);
-    transitionLists.push(transitionList);
-  }
+  transitionOffsets[numStates] = rawEntries.length;
 
   return new CompressedNFA(
     numStates,
     acceptingStates,
     startingStates,
-    transitionLists,
+    Uint32Array.from(rawEntries),
+    transitionOffsets,
     nfa.numSymbols(),
   );
 };
@@ -112,15 +99,12 @@ export class NFAConstraint extends SudokuConstraintHandler {
     });
     this._steps = steps;
 
-    const stateCapacity = this._cnfa.numStates;
-    const slots = steps.length + 1;
-    // The pool's flat word array holds the layers: layer i (the set of states
-    // after i steps) is words [i * layerSize, (i + 1) * layerSize). One extra
-    // slot is scratch for the forward pass.
-    const { bitsets, words } = BitSet.allocatePool(stateCapacity, slots + 1);
-    this._layerWords = words;
-    this._layerSize = bitsets[0].words.length;
-    this._scratchWords = bitsets[slots].words;
+    // Flat word array holding the layers: layer i (the set of states after i
+    // steps) is words [i * layerSize, (i + 1) * layerSize).
+    const layerSize = cnfa.startingStates.words.length;
+    this._layerSize = layerSize;
+    this._layerWords = new Uint32Array((steps.length + 1) * layerSize);
+    this._scratchWords = new Uint32Array(layerSize);
 
     // Memo of the last successful call (handler_docs/nfa.md §8): each step's
     // values on return, for which `_layerWords` holds the filtered layers.
@@ -153,7 +137,8 @@ export class NFAConstraint extends SudokuConstraintHandler {
     const numSteps = steps.length;
     const segmentBreakMask = this._segmentBreakMask;
     const cnfa = this._cnfa;
-    const transitionLists = cnfa.transitionLists;
+    const transitionEntries = cnfa.transitionEntries;
+    const transitionOffsets = cnfa.transitionOffsets;
     const layerWords = this._layerWords;
     const layerSize = this._layerSize;
     const memoValues = this._memoValues;
@@ -200,10 +185,10 @@ export class NFAConstraint extends SudokuConstraintHandler {
         while (word) {
           const clz = Math.clz32(word);
           word ^= 0x80000000 >>> clz;
-          const transitionList = transitionLists[stateIndexBase - clz];
-          const len = transitionList.length;
-          for (let j = 0; j < len; j++) {
-            const entry = transitionList[j];
+          const stateIndex = stateIndexBase - clz;
+          const endJ = transitionOffsets[stateIndex + 1];
+          for (let j = transitionOffsets[stateIndex]; j < endJ; j++) {
+            const entry = transitionEntries[j];
             if (values & entry) {
               scratchWords[entry >>> 21] |= 1 << (entry >>> 16);
             }
@@ -254,36 +239,33 @@ export class NFAConstraint extends SudokuConstraintHandler {
       // Encapsulating this in methods caused significant overhead, so the bit
       // iteration and the `has`/`bitIndex` calls are all inlined here.
       for (let wordIndex = 0; wordIndex < layerSize; wordIndex++) {
-        let word = layerWords[base + wordIndex];
+        const origWord = layerWords[base + wordIndex];
+        if (!origWord) continue;
+        let word = origWord;
         let keptWord = 0;
-        const wordBase = wordIndex << 5;
+        const stateIndexBase = (wordIndex << 5) + 31;
         while (word) {
           const lowestBit = word & -word;
           word ^= lowestBit;
-          const stateIndex = wordBase + (31 - Math.clz32(lowestBit));
-          const transitionList = transitionLists[stateIndex];
-          const len = transitionList.length;
-          let stateSupportedValues = 0;
-          for (let j = 0; j < len; j++) {
-            const entry = transitionList[j];
+          const stateIndex = stateIndexBase - Math.clz32(lowestBit);
+          const endJ = transitionOffsets[stateIndex + 1];
+          for (let j = transitionOffsets[stateIndex]; j < endJ; j++) {
+            const entry = transitionEntries[j];
             const maskedValues = values & entry;
-            if (maskedValues) {
-              if (layerWords[nextBase + (entry >>> 21)] & (1 << (entry >>> 16))) {
-                stateSupportedValues |= maskedValues;
-                // Once all values have support, this state's remaining edges
-                // cannot change the value union or whether we keep the state.
-                if ((supportedValues | stateSupportedValues) === values) break;
-              }
+            if (maskedValues &&
+                (layerWords[nextBase + (entry >>> 21)] & (1 << (entry >>> 16)))) {
+              supportedValues |= maskedValues;
+              keptWord |= lowestBit;
+              // Once all values have support, this state's remaining edges
+              // cannot change the value union or whether we keep the state.
+              if (supportedValues === values) break;
             }
           }
-
-          if (stateSupportedValues) {
-            keptWord |= lowestBit;
-            supportedValues |= stateSupportedValues;
-          }
         }
-        if (keptWord !== layerWords[base + wordIndex]) layerChanged = true;
-        layerWords[base + wordIndex] = keptWord;
+        if (keptWord !== origWord) {
+          layerWords[base + wordIndex] = keptWord;
+          layerChanged = true;
+        }
       }
 
       if (!supportedValues) return false;
@@ -294,9 +276,9 @@ export class NFAConstraint extends SudokuConstraintHandler {
       }
       if (memoValues) memoValues[i] = supportedValues;
 
-      // Left of `start`, the steps are unchanged: once a layer is too, every
-      // layer further left is.
-      if (i < start && !layerChanged) break;
+      // Left of `start`, the steps are unchanged: once `layer[start]` (or any
+      // layer left of it) is unchanged, every layer further left is too.
+      if (i <= start && !layerChanged) break;
     }
 
     this._memoValid = memoValues !== null;

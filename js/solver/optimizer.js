@@ -1793,20 +1793,21 @@ export class SudokuConstraintOptimizer {
 
     for (const h of handlerSet.getAllofType(NFAModule.NFAConstraint)) {
       const cnfa = h.getNFA();
-      let numTransitionEntries = 0;
+      const { transitionEntries, transitionOffsets } = cnfa;
       let isDFA = true;
-      for (const transitions of cnfa.transitionLists) {
-        numTransitionEntries += transitions.length;
+      for (let s = 0; s < cnfa.numStates && isDFA; s++) {
         let seen = 0;
-        for (const t of transitions) {
-          if (t & mask & seen) isDFA = false;
+        const end = transitionOffsets[s + 1];
+        for (let j = transitionOffsets[s]; j < end; j++) {
+          const t = transitionEntries[j];
+          if (t & mask & seen) { isDFA = false; break; }
           seen |= t & mask;
         }
       }
       const stateType = isDFA ? ' (DFA)' : '';
       this._debugLogger.log({
         loc: '_logStats',
-        msg: `NFAConstraint with ${cnfa.numStates} states, ${numTransitionEntries} transition entries${stateType}`,
+        msg: `NFAConstraint with ${cnfa.numStates} states, ${transitionEntries.length} transition entries${stateType}`,
         cells: h.cells,
       });
     }

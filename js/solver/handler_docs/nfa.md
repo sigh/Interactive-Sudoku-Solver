@@ -57,9 +57,10 @@ States are numbered `0 … numStates−1` (at most `2^16`, so a state id fits in
 bits). The compressed form holds three things:
 
 - `startingStates`, `acceptingStates` — `BitSet`s over the state space.
-- `transitionLists[s]` — a `Uint32Array` of the outgoing transitions of state `s`,
-  with the targets **grouped**: one entry per distinct target, carrying the
-  combined set of symbols that lead there.
+- `transitionEntries` + `transitionOffsets` — a flat CSR `Uint32Array` of the
+  outgoing transitions of each state `s` (at indices `transitionOffsets[s] …
+  transitionOffsets[s+1]`), with the targets **grouped**: one entry per distinct
+  target, carrying the combined set of symbols that lead there.
 
 ### 3.1 The packed transition entry
 
@@ -82,21 +83,21 @@ Two lookups fall out for free, and they are the core trick of the inner loop:
   result *is* the set of such values.
 - **What is the target?** `entry >>> 16`.
 
-All states' transition lists are slices of a single flat `Uint32Array`
-(`transitionBackingArray`) for locality.
+Packing all transitions into one flat `Uint32Array` indexed by offsets gives
+cache locality and avoids per-state subarray view indirection in the hot loops.
 
 ### 3.2 State-set scratch (allocated once)
 
 A propagation needs the reachable **set** of states at each of the `k+1` cell
-boundaries. The constructor allocates that pool once with `BitSet.allocatePool`:
-`statesList` is `k+1` `BitSet`s ("layers"), plus one scratch layer the forward
-pass builds each new layer in, backed by a single `Uint32Array`. The pool is
-reused on every call — propagation allocates nothing — and between calls the
-layers also serve as a memo (§8).
+boundaries. The constructor allocates one flat `Uint32Array` (`_layerWords`)
+holding all `k+1` bitset layers — `layer[i]` is words `[i * layerSize, (i+1) *
+layerSize)` — plus a one-layer `_scratchWords` buffer for the forward pass. Both
+are reused on every call — propagation allocates nothing — and between calls
+`_layerWords` also serves as a memo (§8).
 
 ## 4. The Propagation Algorithm
 
-Each call makes two sweeps over the layers. `layer[i]` denotes `statesList[i]`, the
+Each call makes two sweeps over the layers. `layer[i]` denotes the `i`-th layer, the
 set of NFA states the automaton might be in after reading the first `i` cells. Each
 sweep is a double loop — over the states in a layer, and over each state's
 transition list — so a call costs `O(k × |active states| × |transitions per
@@ -260,8 +261,8 @@ therefore reuses the layers:
   leaves its outgoing layer unchanged, so it is skipped. Each recomputed layer
   is intersected with the stored one, which can't lose a needed state.
 - **Backward** starts after the last recomputed step, since every later step
-  already filters to itself, and stops left of the first recomputed step once
-  a layer is unchanged, since every layer further left then is too.
+  already filters to itself, and stops once the layer at or left of the first
+  recomputed step is unchanged, since every layer further left then is too.
 
 If nothing was recomputed, the line is already at its fixpoint. Extra states
 that survive the forward pass can't reach acceptance and are removed by the
