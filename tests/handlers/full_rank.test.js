@@ -74,6 +74,23 @@ await runTest('FullRank initialize should fail for invalid clue line', () => {
   );
 });
 
+await runTest('FullRank initialize should fail for duplicate entry clues or out-of-range ranks', () => {
+  {
+    const context = new GridTestContext({ gridSize: 4 });
+    const handler = new FullRank(16, [
+      { rank: 1, line: [0, 1] },
+      { rank: 2, line: [0, 1] },
+    ]);
+    assert.equal(context.initializeHandler(handler), false);
+  }
+
+  for (const rank of [0, -1, 17, 129]) {
+    const context = new GridTestContext({ gridSize: 4 });
+    const handler = new FullRank(16, [{ rank, line: [0, 1] }]);
+    assert.equal(context.initializeHandler(handler), false, `rank ${rank} should fail`);
+  }
+});
+
 await runTest('FullRank initialize should restrict clue start cell to rank-set value', () => {
   const context = new GridTestContext({ gridSize: 4 });
   const grid = context.grid;
@@ -1037,6 +1054,181 @@ await runTest('FullRank optimizer should dedupe same-rank clues and enforce equa
   const puzzle = '.Shape~4x4.FullRankTies~any.FullRank~R1~1~..FullRank~R2~~1.';
 
   assert.notEqual(await solver.solution(puzzle), null);
+});
+
+await runTest('FullRank ordering should reject empty masked domains', () => {
+  const handler = new FullRank(16, []);
+  const acc = createAccumulator();
+  const context = new GridTestContext({ gridSize: 4 });
+  const grid = context.grid;
+
+  const lowEntry = [0, 1, 2, 3];
+  const highEntry = [4, 5, 6, 7];
+
+  // After masking out start value 1, both entries have empty domain at index 1.
+  grid[0] = valueMask(1);
+  grid[4] = valueMask(1);
+  grid[1] = valueMask(1);
+  grid[5] = valueMask(1);
+  grid[2] = valueMask(2);
+  grid[6] = valueMask(3);
+  grid[3] = valueMask(4);
+  grid[7] = valueMask(4);
+
+  assert.equal(handler._enforceOrderedEntryPair(grid, acc, lowEntry, highEntry), false);
+});
+
+await runTest('FullRank unclued enforcement should fail on conflicting force/exclude at shared corner cell', () => {
+  const value1 = valueMask(1);
+  const value2 = valueMask(2);
+  const value3 = valueMask(3);
+  const value4 = valueMask(4);
+
+  // Direction A: '<' forces cell 3 to value 1, '>' excludes value 1 from cell 3.
+  {
+    const context = new GridTestContext({ gridSize: 4 });
+    const handler = new FullRank(16, [{ rank: 2, line: [4, 5] }]);
+    const grid = context.grid;
+    assert.equal(context.initializeHandler(handler), true);
+
+    grid[5] = value3;
+    grid[6] = value2;
+    grid[7] = value4;
+
+    // Corner cell 3 starts both row 0 reversed [3,2,1,0] (<) and col 3 forward [3,7,11,15] (>).
+    grid[3] = valueMask(1, 2);
+    grid[2] = value2;
+    grid[8] = value1;
+    grid[9] = value4;
+    grid[12] = value1;
+    grid[13] = value4;
+
+    const idxLess = handler._uncluedEntries.findIndex(e => e[0] === 3 && e[1] === 2);
+    const idxGreaterCorner = handler._uncluedEntries.findIndex(e => e[0] === 3 && e[1] === 7);
+    const idxGreater1 = handler._uncluedEntries.findIndex(e => e[0] === 8 && e[1] === 9);
+    const idxGreater2 = handler._uncluedEntries.findIndex(e => e[0] === 12 && e[1] === 13);
+    const viable = [idxLess, idxGreaterCorner, idxGreater1, idxGreater2];
+
+    const acc = createAccumulator();
+    assert.equal(
+      handler._enforceUncluedEntriesForGiven(
+        grid, acc, viable, viable.length, handler._rankSets[0].givens[0]),
+      false,
+    );
+  }
+
+  // Direction B: '<' excludes value 1 from cell 3, '>' forces cell 3 to value 1.
+  {
+    const context = new GridTestContext({ gridSize: 4 });
+    const handler = new FullRank(16, [{ rank: 3, line: [4, 5] }]);
+    const grid = context.grid;
+    assert.equal(context.initializeHandler(handler), true);
+
+    grid[5] = value3;
+    grid[6] = value2;
+    grid[7] = value4;
+
+    grid[3] = valueMask(1, 2);
+    grid[2] = value2;
+    grid[8] = value1;
+    grid[9] = value2;
+    grid[12] = value1;
+    grid[13] = value2;
+
+    const idxLessCorner = handler._uncluedEntries.findIndex(e => e[0] === 3 && e[1] === 2);
+    const idxGreater = handler._uncluedEntries.findIndex(e => e[0] === 3 && e[1] === 7);
+    const idxLess1 = handler._uncluedEntries.findIndex(e => e[0] === 8 && e[1] === 9);
+    const idxLess2 = handler._uncluedEntries.findIndex(e => e[0] === 12 && e[1] === 13);
+    const viable = [idxLessCorner, idxGreater, idxLess1, idxLess2];
+
+    const acc = createAccumulator();
+    assert.equal(
+      handler._enforceUncluedEntriesForGiven(
+        grid, acc, viable, viable.length, handler._rankSets[0].givens[0]),
+      false,
+    );
+  }
+});
+
+await runTest('FullRank unclued enforcement should not count empty masked domain as < or >', () => {
+  const value1 = valueMask(1);
+  const value2 = valueMask(2);
+  const value3 = valueMask(3);
+  const value4 = valueMask(4);
+
+  // eV === 0 at index 2 must not falsely set IS_LESS_FLAG.
+  {
+    const context = new GridTestContext({ gridSize: 4 });
+    const handler = new FullRank(16, [{ rank: 2, line: [4, 5] }]);
+    const grid = context.grid;
+    assert.equal(context.initializeHandler(handler), true);
+
+    // Clued entry [4,5,6,7] = [1, 2, 3, 4].
+    grid[5] = value2;
+    grid[6] = value3;
+    grid[7] = value4;
+
+    // Candidate row 0 forward [0,1,2,3]: after matching [1,2], grid[2]={1,2} masks to 0.
+    grid[0] = valueMask(1, 2);
+    grid[1] = value2;
+    grid[2] = valueMask(1, 2);
+    grid[3] = value4;
+
+    // Two fixed greater entries.
+    grid[8] = value1;
+    grid[9] = value4;
+    grid[12] = value1;
+    grid[13] = value4;
+
+    const idxEmpty = handler._uncluedEntries.findIndex(e => e[0] === 0 && e[1] === 1);
+    const idxG1 = handler._uncluedEntries.findIndex(e => e[0] === 8 && e[1] === 9);
+    const idxG2 = handler._uncluedEntries.findIndex(e => e[0] === 12 && e[1] === 13);
+    const viable = [idxEmpty, idxG1, idxG2];
+
+    const acc = createAccumulator();
+    assert.equal(
+      handler._enforceUncluedEntriesForGiven(
+        grid, acc, viable, viable.length, handler._rankSets[0].givens[0]),
+      false,
+    );
+  }
+
+  // entryV === 0 at index 2 must not falsely set IS_GREATER_FLAG.
+  {
+    const context = new GridTestContext({ gridSize: 4 });
+    const handler = new FullRank(16, [{ rank: 3, line: [4, 5] }]);
+    const grid = context.grid;
+    assert.equal(context.initializeHandler(handler), true);
+
+    // Clued entry [4,5,6,7]: after matching [1,3], grid[6]={1,3} masks to 0.
+    grid[5] = value3;
+    grid[6] = valueMask(1, 3);
+    grid[7] = value4;
+
+    // Candidate row 0 forward [0,1,2,3]: matches [1,3], then grid[2]={4}.
+    grid[0] = valueMask(1, 2);
+    grid[1] = value3;
+    grid[2] = value4;
+    grid[3] = value2;
+
+    // Two fixed less entries: [1, 2, ...] < [1, 3, ...].
+    grid[8] = value1;
+    grid[9] = value2;
+    grid[12] = value1;
+    grid[13] = value2;
+
+    const idxEmpty = handler._uncluedEntries.findIndex(e => e[0] === 0 && e[1] === 1);
+    const idxL1 = handler._uncluedEntries.findIndex(e => e[0] === 8 && e[1] === 9);
+    const idxL2 = handler._uncluedEntries.findIndex(e => e[0] === 12 && e[1] === 13);
+    const viable = [idxEmpty, idxL1, idxL2];
+
+    const acc = createAccumulator();
+    assert.equal(
+      handler._enforceUncluedEntriesForGiven(
+        grid, acc, viable, viable.length, handler._rankSets[0].givens[0]),
+      false,
+    );
+  }
 });
 
 logSuiteComplete('FullRank handler');

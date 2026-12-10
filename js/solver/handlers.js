@@ -3504,10 +3504,11 @@ export class FullRank extends SudokuConstraintHandler {
     const isClued = new Set();
     const rankMap = new MultiMap();
     for (const clue of this._clues) {
-      const value = LookupTables.fromValue((clue.rank + 3) >> 2);
+      if (!(clue.rank >= 1 && clue.rank <= entries.length)) return false;
       const entry = FullRank.entryFromClue(entries, clue);
-      if (!entry) return false;
+      if (!entry || isClued.has(entry)) return false;
       isClued.add(entry);
+      const value = LookupTables.fromValue((clue.rank + 3) >> 2);
       rankMap.add(value, {
         rankIndex: (clue.rank + 3) & 3,
         entry,
@@ -3679,6 +3680,10 @@ export class FullRank extends SudokuConstraintHandler {
       for (let j = 1; j < entryLength; j++) {
         const eV = grid[e[j]] & equalValuesMask;
         const entryV = grid[entry[j]] & equalValuesMask;
+        if (!eV || !entryV) {
+          flags |= CANNOT_TIE;
+          break;
+        }
 
         const minE = LookupTables.minValue(eV);
         const maxE = LookupTables.maxValue(eV);
@@ -3740,8 +3745,11 @@ export class FullRank extends SudokuConstraintHandler {
       for (let i = 0; i < numViableEntries; i++) {
         if (flagsBuffer[i] & IS_LESS_FLAG) {
           const cell = entries[viableEntries[i]][0];
-          grid[cell] = initialV;
-          pQueue.addForCell(cell);
+          const v = grid[cell];
+          if (v !== initialV) {
+            if (!(grid[cell] = v & initialV)) return false;
+            pQueue.addForCell(cell);
+          }
         }
       }
     } else if (fixedLessCount === numRanksBelow && maybeLessCount > numRanksBelow) {
@@ -3751,8 +3759,11 @@ export class FullRank extends SudokuConstraintHandler {
         if (flagsBuffer[i] === (IS_LESS_FLAG | CANNOT_TIE)) {
           // This entry only had the invalid direction, so we can exclude it.
           const cell = entries[viableEntries[i]][0];
-          grid[cell] &= ~initialV;
-          pQueue.addForCell(cell);
+          const v = grid[cell];
+          if (v & initialV) {
+            if (!(grid[cell] = v & ~initialV)) return false;
+            pQueue.addForCell(cell);
+          }
         } else if (flagsBuffer[i] === (IS_LESS_FLAG | IS_GREATER_FLAG | IS_IN_RANK_SET | CANNOT_TIE)) {
           // This entry must be included, but currently allows both directions.
           // Try to constraint it to just the valid direction.
@@ -3771,16 +3782,22 @@ export class FullRank extends SudokuConstraintHandler {
       for (let i = 0; i < numViableEntries; i++) {
         if (flagsBuffer[i] & IS_GREATER_FLAG) {
           const cell = entries[viableEntries[i]][0];
-          grid[cell] = initialV;
-          pQueue.addForCell(cell);
+          const v = grid[cell];
+          if (v !== initialV) {
+            if (!(grid[cell] = v & initialV)) return false;
+            pQueue.addForCell(cell);
+          }
         }
       }
     } else if (fixedGreaterCount === numRanksAbove && maybeGreaterCount > numRanksAbove) {
       for (let i = 0; i < numViableEntries; i++) {
         if (flagsBuffer[i] === (IS_GREATER_FLAG | CANNOT_TIE)) {
           const cell = entries[viableEntries[i]][0];
-          grid[cell] &= ~initialV;
-          pQueue.addForCell(cell);
+          const v = grid[cell];
+          if (v & initialV) {
+            if (!(grid[cell] = v & ~initialV)) return false;
+            pQueue.addForCell(cell);
+          }
         } else if (flagsBuffer[i] === (IS_LESS_FLAG | IS_GREATER_FLAG | IS_IN_RANK_SET | CANNOT_TIE)) {
           if (!this._enforceOrderedEntryPair(grid, pQueue,
             entries[viableEntries[i]], entry)) {
@@ -3813,6 +3830,7 @@ export class FullRank extends SudokuConstraintHandler {
     for (let i = 1; i < entryLength; i++) {
       let lowV = grid[lowEntry[i]] & equalValuesMask;
       let highV = grid[highEntry[i]] & equalValuesMask;
+      if (!lowV || !highV) return false;
       // If both are set, and equal, then keep looking.
       if (lowV === highV && !(lowV & (lowV - 1))) {
         equalValuesMask &= ~lowV;
@@ -3821,16 +3839,15 @@ export class FullRank extends SudokuConstraintHandler {
       const maxHighV = LookupTables.maxValue(highV);
       if (LookupTables.maxValue(lowV) > maxHighV) {
         const mask = (1 << maxHighV) - 1;
-        grid[lowEntry[i]] = (lowV &= mask & equalValuesMask);
+        if (!(grid[lowEntry[i]] = (lowV &= mask))) return false;
         pQueue.addForCell(lowEntry[i]);
       }
       const minLowV = LookupTables.minValue(lowV);
       if (LookupTables.minValue(highV) < minLowV) {
         const mask = -1 << (minLowV - 1);
-        grid[highEntry[i]] = (highV &= mask & equalValuesMask);
+        if (!(grid[highEntry[i]] = (highV &= mask))) return false;
         pQueue.addForCell(highEntry[i]);
       }
-      if (!lowV || !highV) return false;
       // If the cells are now equal and fixed, then we can keep constraining.
       if (!(lowV === highV && !(lowV & (lowV - 1)))) {
         return true;
