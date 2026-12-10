@@ -778,17 +778,16 @@ export class PerfectAllDifferent extends SudokuConstraintHandler {
 // get into a trap where the rest of the grid is not possible because we
 // don't have the required values.
 export class FullGridRequiredValues extends SudokuConstraintHandler {
+  static _lineFixedValues = new Uint16Array(GEOMETRY_MAX.numValues);
+  static _linePossibleValues = new Uint16Array(GEOMETRY_MAX.numValues);
+  static _linePossibleHiddenSingles = new Uint16Array(GEOMETRY_MAX.numValues);
+
   constructor(allCells, lines) {
     super(allCells);
     this._lines = lines;
     // Each value must appear in exactly _lineLength of the numValues lines.
     this._lineLength = lines[0].length;
     this._numValues = lines.length;
-
-    // Scratch buffers to avoid allocations during propagation.
-    this._lineFixedValues = new Uint16Array(lines.length);
-    this._linePossibleValues = new Uint16Array(lines.length);
-    this._linePossibleHiddenSingles = new Uint16Array(lines.length);
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
@@ -804,9 +803,9 @@ export class FullGridRequiredValues extends SudokuConstraintHandler {
     const numLines = lines.length;
     const lineLength = this._lineLength;
     const numValues = this._numValues;
-    const lineFixedValues = this._lineFixedValues;
-    const linePossibleValues = this._linePossibleValues;
-    const linePossibleHiddenSingles = this._linePossibleHiddenSingles;
+    const lineFixedValues = FullGridRequiredValues._lineFixedValues;
+    const linePossibleValues = FullGridRequiredValues._linePossibleValues;
+    const linePossibleHiddenSingles = FullGridRequiredValues._linePossibleHiddenSingles;
 
     // First pass per line: compute which values are fixed in the line, which
     // values are still possible in the line (excluding already-fixed values),
@@ -1872,6 +1871,16 @@ export class JigsawPiece extends SudokuConstraintHandler {
 }
 
 export class SameValues extends SudokuConstraintHandler {
+  static _buffer1 = new Uint16Array(16);
+  static _buffer2 = new Uint16Array(16);
+
+  static _ensureScratch(numSets) {
+    if (this._buffer1.length < numSets) {
+      this._buffer1 = new Uint16Array(numSets);
+      this._buffer2 = new Uint16Array(numSets);
+    }
+  }
+
   constructor(...cellSets) {
     // Sort to canonicalize the order, both within and between sets.
     // NOTE: We must copy before sorting (to avoid messing up order for the caller).
@@ -1890,10 +1899,10 @@ export class SameValues extends SudokuConstraintHandler {
 
     super(cellSets.flat());
     this._cellSets = cellSets;
+    this._numSets = cellSets.length;
+    this._setLen = setLen;
     this._numExclusionSets = setLen;
     this._maxExclusionSize = 1;
-    this._buffer1 = null;
-    this._buffer2 = null;
     this._stateOffset = -1;
   }
 
@@ -1902,12 +1911,11 @@ export class SameValues extends SudokuConstraintHandler {
   dedupId() {
     // The sets are canonically ordered and all the same length, so the flat
     // cells plus that length determine them: chunking recovers the sets.
-    return `${this.constructor.name}-${this._cellSets[0].length}-${this.cells.join(',')}`;
+    return `${this.constructor.name}-${this._setLen}-${this.cells.join(',')}`;
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
-    this._buffer1 = new Uint16Array(this._cellSets.length);
-    this._buffer2 = new Uint16Array(this._cellSets.length);
+    SameValues._ensureScratch(this._numSets);
 
     // Determine if the cell values must be unique.
     for (const set of this._cellSets) {
@@ -1919,7 +1927,7 @@ export class SameValues extends SudokuConstraintHandler {
         // SameValues constraints added.
         // Every set must remain a permutation of the settled value mask.
         // A set without exclusions could still repeat a value after narrowing.
-        if (set.length > 2 && this._cellSets.length > 2 &&
+        if (set.length > 2 && this._numSets > 2 &&
           this._cellSets.every(s => cellExclusions.areMutuallyExclusive(s))) {
           this._stateOffset = stateAllocator.allocate([0]);
         }
@@ -1945,21 +1953,62 @@ export class SameValues extends SudokuConstraintHandler {
     return true;
   }
 
+  static _restrictSet(grid, cells, start, end, valueIntersection, pQueue) {
+    for (let j = end - 1; j >= start; j--) {
+      const cell = cells[j];
+      const value = grid[cell];
+      if (value & ~valueIntersection) {
+        const restricted = value & valueIntersection;
+        if (!restricted) return false;
+        grid[cell] = restricted;
+        pQueue.addForCell(cell);
+      }
+    }
+    return true;
+  }
+
   enforceConsistency(grid, pQueue) {
+    const cells = this.cells;
+    const numSets = this._numSets;
+    const setLen = this._setLen;
+
+    // Fast path for the common 2-set case (avoids scratch buffer and outer loop).
+    if (numSets === 2) {
+      let v0 = 0;
+      for (let j = 0; j < setLen; j++) v0 |= grid[cells[j]];
+      let v1 = 0;
+      const end = setLen << 1;
+      for (let j = setLen; j < end; j++) v1 |= grid[cells[j]];
+
+      const valueIntersection = v0 & v1;
+      if (countOnes16bit(valueIntersection) < this._maxExclusionSize) return false;
+
+      if (v0 !== valueIntersection &&
+        !SameValues._restrictSet(grid, cells, 0, setLen, valueIntersection, pQueue)) {
+        return false;
+      }
+      if (v1 !== valueIntersection &&
+        !SameValues._restrictSet(grid, cells, setLen, end, valueIntersection, pQueue)) {
+        return false;
+      }
+
+      return this._numExclusionSets === 1
+        || this._enforceCounts(grid, pQueue, valueIntersection);
+    }
+
     if (this._stateOffset !== -1 && grid[this._stateOffset]) return true;
 
-    const numSets = this._cellSets.length;
-    const setLen = this._cellSets[0].length;
-    const valueBuffer = this._buffer1;
+    const valueBuffer = SameValues._buffer1;
 
     // Determine the possible values for each set.
     let valueIntersection = -1;
     let allValues = 0;
+    let idx = 0;
     for (let i = 0; i < numSets; i++) {
-      const s = this._cellSets[i];
       let values = 0;
-      for (let j = 0; j < setLen; j++) {
-        values |= grid[s[j]];
+      const end = idx + setLen;
+      for (; idx < end; idx++) {
+        values |= grid[cells[idx]];
       }
       valueBuffer[i] = values;
       allValues |= values;
@@ -1974,16 +2023,9 @@ export class SameValues extends SudokuConstraintHandler {
     if (allValues !== valueIntersection) {
       for (let i = 0; i < numSets; i++) {
         if (valueBuffer[i] === valueIntersection) continue;
-        const s = this._cellSets[i];
-        for (let j = setLen - 1; j >= 0; j--) {
-          const cell = s[j];
-          const value = grid[cell];
-          if (value & ~valueIntersection) {
-            const restricted = value & valueIntersection;
-            if (!restricted) return false;
-            grid[cell] = restricted;
-            pQueue.addForCell(cell);
-          }
+        const base = i * setLen;
+        if (!SameValues._restrictSet(grid, cells, base, base + setLen, valueIntersection, pQueue)) {
+          return false;
         }
       }
     }
@@ -2000,10 +2042,11 @@ export class SameValues extends SudokuConstraintHandler {
   }
 
   _enforceCounts(grid, pQueue, valueIntersection) {
-    const numSets = this._cellSets.length;
-    const setLen = this._cellSets[0].length;
-    const countBuffer = this._buffer1;
-    const requiredBuffer = this._buffer2;
+    const cells = this.cells;
+    const numSets = this._numSets;
+    const setLen = this._setLen;
+    const countBuffer = SameValues._buffer1;
+    const requiredBuffer = SameValues._buffer2;
 
     let minTotals = 0;
 
@@ -2016,12 +2059,13 @@ export class SameValues extends SudokuConstraintHandler {
       // (A value is required if it is fixed).
       let minCount = setLen;
       let maxRequired = 0;
+      let idx = 0;
       for (let i = 0; i < numSets; i++) {
-        const s = this._cellSets[i];
         let count = 0;
         let numRequired = 0;
-        for (let j = 0; j < setLen; j++) {
-          const gv = grid[s[j]];
+        const end = idx + setLen;
+        for (; idx < end; idx++) {
+          const gv = grid[cells[idx]];
           count += (gv & v) !== 0;
           numRequired += gv === v;
         }
@@ -2041,11 +2085,12 @@ export class SameValues extends SudokuConstraintHandler {
         // If minCount === maxRequired, then we have one set where all the
         // cells with this value are fixed, hence we know the exact count.
         for (let i = 0; i < numSets; i++) {
-          const s = this._cellSets[i];
           if (requiredBuffer[i] === maxRequired && countBuffer[i] > maxRequired) {
-            // Remove unfixed values from require is at the max.
-            for (let j = 0; j < setLen; j++) {
-              const cell = s[j];
+            // Remove unfixed values when required is at the max.
+            const base = i * setLen;
+            const end = base + setLen;
+            for (let j = base; j < end; j++) {
+              const cell = cells[j];
               const value = grid[cell];
               if (value !== v && (value & v)) {
                 grid[cell] = value & ~v;
@@ -2054,8 +2099,10 @@ export class SameValues extends SudokuConstraintHandler {
             }
           } else if (countBuffer[i] === maxRequired && requiredBuffer[i] < maxRequired) {
             // Set fixed values when count is already equal to the maxRequired.
-            for (let j = 0; j < setLen; j++) {
-              const cell = s[j];
+            const base = i * setLen;
+            const end = base + setLen;
+            for (let j = base; j < end; j++) {
+              const cell = cells[j];
               const value = grid[cell];
               if (value !== v && (value & v)) {
                 grid[cell] = v;
@@ -2876,6 +2923,7 @@ export class Indexing extends SudokuConstraintHandler {
 
 export class CountingCircles extends SudokuConstraintHandler {
   static _emptyCombinations = new Uint16Array(0);
+  static _exclusionGroupsSeen = new Uint16Array(GEOMETRY_MAX.numGridCells);
 
   constructor(cells) {
     // Ensure that cells are sorted:
@@ -2938,7 +2986,9 @@ export class CountingCircles extends SudokuConstraintHandler {
     this._combinations = new Uint16Array(combinations);
 
     this._exclusionGroups = exclusionGroups;
-    this._exclusionGroupsSeen = new Uint16Array(exclusionGroups.length);
+    if (CountingCircles._exclusionGroupsSeen.length < exclusionGroups.length) {
+      CountingCircles._exclusionGroupsSeen = new Uint16Array(exclusionGroups.length);
+    }
 
     // Complements to the exclusions groups.
     // Only for non-singletons, as the complements are otherwise unused.
@@ -2995,7 +3045,7 @@ export class CountingCircles extends SudokuConstraintHandler {
     const valueOffset = this._valueOffset;
     const groups = this._exclusionGroups;
     const groupsLen = groups.length;
-    const groupsSeen = this._exclusionGroupsSeen;
+    const groupsSeen = CountingCircles._exclusionGroupsSeen;
     // Iterate in reverse order as larger numbers are more constrained.
     while (allowedValues) {
       let value = LookupTables.maxValue(allowedValues);
