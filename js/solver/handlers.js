@@ -3427,9 +3427,7 @@ export class FullRank extends SudokuConstraintHandler {
     ANY: 2,
   });
 
-  static buildEntries(geometry) {
-    const numRows = geometry.numRows;
-    const numCols = geometry.numCols;
+  static _buildEntries = memoize((numRows, numCols) => {
     const entries = [];
     // Uint16Array: these entries hold cell indices (see the base `cells` store).
     for (let i = 0; i < numRows; i++) {
@@ -3445,12 +3443,21 @@ export class FullRank extends SudokuConstraintHandler {
       entries.push(col.slice().reverse());
     }
     return entries;
+  });
+
+  static buildEntries(geometry) {
+    return FullRank._buildEntries(geometry.numRows, geometry.numCols);
   }
 
   static entryFromClue(entries, clue) {
     return entries.find(
       e => e[0] === clue.line[0] && e[1] === clue.line[1]);
   }
+
+  static _viableEntriesBuffer = new Int16Array(GEOMETRY_MAX.numValues * 4);
+  static _flagsBuffer = new Uint8Array(GEOMETRY_MAX.numValues * 4);
+  static _pairBitSetsBuffer = new Uint16Array(GEOMETRY_MAX.numValues);
+  static _seenPairsBuffer = new Uint32Array(GEOMETRY_MAX.numValues * 2);
 
   constructor(numGridCells, clues, tieMode = FullRank.TIE_MODE.ONLY_UNCLUED) {
     const allCells = Uint16Array.from({ length: numGridCells }, (_, i) => i);
@@ -3468,11 +3475,10 @@ export class FullRank extends SudokuConstraintHandler {
 
     this._tieMode = tieMode;
     this._uncluedEntries = [];
+    this._uncluedFirstCells = null;
     this._allEntries = [];
     this._rankSets = [];
     this._clues = clues;
-    this._pairBitSetsBuffer = null;
-    this._seenPairsBuffer = null;
   }
 
   clues() {
@@ -3492,12 +3498,6 @@ export class FullRank extends SudokuConstraintHandler {
     const entries = FullRank.buildEntries(geometry);
 
     this._allEntries = entries;
-
-    // Reuse these buffers for the fixed-entry tie check in _enforceUniqueRanks().
-    if (this._tieMode === FullRank.TIE_MODE.NONE) {
-      this._seenPairsBuffer = new Uint32Array(geometry.numValues * 4);
-      this._pairBitSetsBuffer = new Uint16Array(geometry.numValues);
-    }
 
     // Group entries with the same initial values.
     // i.e. the same int((rank+3)/4)
@@ -3522,6 +3522,7 @@ export class FullRank extends SudokuConstraintHandler {
 
     // Unclued entries are all entries not referenced by any clue.
     this._uncluedEntries = entries.filter(entry => !isClued.has(entry));
+    this._uncluedFirstCells = Uint16Array.from(this._uncluedEntries, e => e[0]);
 
     for (const [value, givens] of rankMap) {
       // Sort givens by rank.
@@ -3545,27 +3546,26 @@ export class FullRank extends SudokuConstraintHandler {
   }
 
   _enforceUniqueRanks(grid) {
-    // Whole-grid tie-check. Only checks fixed values.
-
-    // For each entry, if the first and last cell is fixed to some value, then
-    // look for duplicates, and do a full comparison if required.
-    // *every* cell in the entry is fixed, reject if another fully-fixed entry
-    // with the same first value has identical digits.
+    // Whole-grid tie-check (fixed values only).
+    // Group entries whose first, middle, and last cells are fixed by their
+    // endpoint pair, then reject if any two matching entries have identical
+    // fixed digits throughout.
 
     const allEntries = this._allEntries;
+    const numEntries = allEntries.length;
     const lastIndex = allEntries[0].length - 1;
     const midIndex = lastIndex >> 1;
 
-    const pairBitSets = this._pairBitSetsBuffer;
+    const pairBitSets = FullRank._pairBitSetsBuffer;
     pairBitSets.fill(0);
-    const seenPairs = this._seenPairsBuffer;
-    seenPairs.fill(0);
+    const seenPairs = FullRank._seenPairsBuffer;
+    let numSeen = 0;
 
     let hasDuplicatePair = false;
 
     // Go two-by-two since we can process the forward and reverse entries
     // together.
-    for (let i = 0; i < allEntries.length; i += 2) {
+    for (let i = 0; i < numEntries; i += 2) {
       const entry = allEntries[i];
 
       // Ensure the first and last values are fixed.
@@ -3575,7 +3575,7 @@ export class FullRank extends SudokuConstraintHandler {
       if ((lastV & (lastV - 1)) !== 0) continue;
 
       // We check midIndex as a quick way to skip non-fully-fixed entries.
-      // The endpoint are more likely to be filled in first so they will lead
+      // The endpoints are more likely to be filled in first so they will lead
       // to many false positives.
       let midV = grid[entry[midIndex]];
       if ((midV & (midV - 1)) !== 0) continue;
@@ -3596,19 +3596,16 @@ export class FullRank extends SudokuConstraintHandler {
         pairBitSets[valueIndex] |= lastV;
       }
 
-      seenPairs[index] = ((firstV | lastV) << 16) | index;
+      seenPairs[numSeen++] = ((firstV | lastV) << 16) | index;
     }
 
     if (!hasDuplicatePair) return true;
 
-    seenPairs.sort(); // Numeric sort on typed array.
+    seenPairs.subarray(0, numSeen).sort(); // Numeric sort on typed array.
 
     // For each duplicated endpoint-pair, compare fully fixed entries.
-    // Sorting puts unused (0) entries at the start.
-    // Iterate backwards over the valid entries and stop once we hit 0.
-    for (let end = seenPairs.length; end > 0;) {
+    for (let end = numSeen; end > 0;) {
       const key = seenPairs[end - 1] >>> 16;
-      if (key === 0) break;
       let start = end - 1;
       while (start > 0 && (seenPairs[start - 1] >>> 16) === key) start--;
 
@@ -3642,9 +3639,6 @@ export class FullRank extends SudokuConstraintHandler {
     return true;
   }
 
-  _viableEntriesBuffer = new Int16Array(GEOMETRY_MAX.numValues * 4 + 1);
-  _flagsBuffer = new Uint8Array(GEOMETRY_MAX.numValues * 4);
-
   _enforceUncluedEntriesForGiven(
     grid, pQueue, viableEntries, numViableEntries, given) {
     const { entry, numRanksBelow, numRanksAbove } = given;
@@ -3653,7 +3647,7 @@ export class FullRank extends SudokuConstraintHandler {
     const initialV = grid[entry[0]];
     const entryLength = entry.length;
 
-    const flagsBuffer = this._flagsBuffer;
+    const flagsBuffer = FullRank._flagsBuffer;
     // The entry's first digit is fixed to this rank-set value.
     const IS_IN_RANK_SET = 1;
     const IS_LESS_FLAG = 2;
@@ -3690,15 +3684,14 @@ export class FullRank extends SudokuConstraintHandler {
         const minEntry = LookupTables.minValue(entryV);
         const maxEntry = LookupTables.maxValue(entryV);
 
+        const common = entryV & eV;
         if (maxE > minEntry) flags |= IS_GREATER_FLAG;
         if (minE < maxEntry) flags |= IS_LESS_FLAG;
-        if ((entryV & eV) === 0) flags |= CANNOT_TIE;
-
-        // Break if we've:
-        //  - found both possibilities;
-        //  -  or found that this cell forces a direction.
+        if (common === 0) {
+          flags |= CANNOT_TIE;
+          break;
+        }
         if ((flags & IS_EITHER_SIDE) === IS_EITHER_SIDE) break;
-        if (minE > maxEntry || maxE < minEntry) break;
 
         // If we are continuing then we are attempting to break a tie assuming
         // that the entries are equal.
@@ -3706,7 +3699,7 @@ export class FullRank extends SudokuConstraintHandler {
         // both the IS_LESS_FLAG and IS_GREATER_FLAG would be set).
         // Thus if we take the intersection, we know that value can't appear in
         // future cells.
-        equalValuesMask &= ~(eV & entryV);
+        equalValuesMask &= ~common;
       }
 
       // In non-permissive modes (i.e. not TIE_MODE.ANY), entries must not tie a
@@ -3876,11 +3869,11 @@ export class FullRank extends SudokuConstraintHandler {
     if (numGivens === 4) return true;
 
     // Find all unclued entries that are viable.
-    const entries = this._uncluedEntries;
+    const uncluedFirstCells = this._uncluedFirstCells;
     let numViableEntries = 0;
-    const viableEntries = this._viableEntriesBuffer;
-    for (let i = 0; i < entries.length; i++) {
-      if (grid[entries[i][0]] & value) {
+    const viableEntries = FullRank._viableEntriesBuffer;
+    for (let i = 0; i < uncluedFirstCells.length; i++) {
+      if (grid[uncluedFirstCells[i]] & value) {
         viableEntries[numViableEntries++] = i;
       }
     }
@@ -3911,9 +3904,19 @@ export class FullRank extends SudokuConstraintHandler {
   }
 
   candidateFinders(grid, geometry) {
+    if (!this._rankSets.length) return [];
+
     const finders = [];
     const numRows = geometry.numRows;
     const numCols = geometry.numCols;
+    const rowRegions = SudokuConstraintBase.rowRegions(geometry);
+    const colRegions = SudokuConstraintBase.colRegions(geometry);
+    const edgeRegions = [
+      rowRegions[0],
+      colRegions[0],
+      rowRegions[numRows - 1],
+      colRegions[numCols - 1],
+    ];
 
     for (const rankSet of this._rankSets) {
       const value = rankSet.value;
@@ -3921,35 +3924,23 @@ export class FullRank extends SudokuConstraintHandler {
       // Determine which edges don't have clues.
       const flags = [1, 1, 1, 1];
       for (const given of rankSet.givens) {
-        const cell0 = given.entry[0];
-        const [row, col] = geometry.splitCellIndex(cell0);
+        const [row, col] = geometry.splitCellIndex(given.entry[0]);
         if (row === 0) flags[0] = 0;
         if (col === 0) flags[1] = 0;
         if (row === numRows - 1) flags[2] = 0;
         if (col === numCols - 1) flags[3] = 0;
       }
 
-      // Create a multiplier than prioritizes rankSets which have more clues.
+      // Create a multiplier that prioritizes rankSets which have more clues.
       const multiplier = 4 - (flags[0] + flags[1] + flags[2] + flags[3]);
 
-      const addFinder = (cells) => {
-        finders.push(new CandidateFinders.RequiredValue(
-          CandidateFinders.filterCellsByValue(cells, grid, value),
-          value, multiplier));
-      };
-
       // Add a candidate finder for each remaining edge.
-      if (flags[0]) {
-        addFinder(SudokuConstraintBase.rowRegions(geometry)[0]);
-      }
-      if (flags[1]) {
-        addFinder(SudokuConstraintBase.colRegions(geometry)[0]);
-      }
-      if (flags[2]) {
-        addFinder(SudokuConstraintBase.rowRegions(geometry)[numRows - 1]);
-      }
-      if (flags[3]) {
-        addFinder(SudokuConstraintBase.colRegions(geometry)[numCols - 1]);
+      for (let i = 0; i < 4; i++) {
+        if (flags[i]) {
+          finders.push(new CandidateFinders.RequiredValue(
+            CandidateFinders.filterCellsByValue(edgeRegions[i], grid, value),
+            value, multiplier));
+        }
       }
     }
 
