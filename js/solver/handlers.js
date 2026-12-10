@@ -438,8 +438,8 @@ export class HandlerUtil {
       const cell = cells[i];
       const value = grid[cell] & hiddenSingles;
       if (value) {
-        // If there there is more than one value, then this cell has
-        // has multiple hidden singles, which is a conflict.
+        // If there is more than one value, then this cell has multiple
+        // hidden singles, which is a conflict.
         if (value & (value - 1)) return false;
         grid[cell] = value;
       }
@@ -754,7 +754,6 @@ export class PerfectAllDifferent extends SudokuConstraintHandler {
       if (!HandlerUtil.exposeHiddenSingles(grid, cells, hiddenSingles)) {
         return false;
       }
-      fixedValues |= hiddenSingles;
     }
 
     return true;
@@ -929,7 +928,6 @@ export class BinaryConstraint extends SudokuConstraintHandler {
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     const lookupTables = LookupTables.get(geometry.numValues);
     this._tables = lookupTables.forBinaryKey(this._key);
-    this._cellExclusions = cellExclusions;
 
     this._exclusionsCellsForRequiredValues = null;
 
@@ -1892,7 +1890,6 @@ export class SameValues extends SudokuConstraintHandler {
 
     super(cellSets.flat());
     this._cellSets = cellSets;
-    this._valuesAreDistinct = false;
     this._numExclusionSets = setLen;
     this._maxExclusionSize = 1;
     this._buffer1 = null;
@@ -1912,7 +1909,7 @@ export class SameValues extends SudokuConstraintHandler {
     this._buffer1 = new Uint16Array(this._cellSets.length);
     this._buffer2 = new Uint16Array(this._cellSets.length);
 
-    // Determine if the cell values much be unique.
+    // Determine if the cell values must be unique.
     for (const set of this._cellSets) {
       if (cellExclusions.areMutuallyExclusive(set)) {
         this._numExclusionSets = 1;
@@ -2122,7 +2119,7 @@ export class Thermo extends SudokuConstraintHandler {
     }
 
     // Remove values which are not below the maximum of the next cell.
-    // Since the forward pass leaves the minimums strictly increasing, every=
+    // Since the forward pass leaves the minimums strictly increasing, every
     // cell keeps at least its minimum in the backward pass.
     let vNext = vPrev;
     for (let i = numCells - 2; i >= 0; i--) {
@@ -2340,8 +2337,8 @@ class _Squishable2x2 extends SudokuConstraintHandler {
       for (let i = 0; i < numCells; i++) {
         const value = valuesBuffer[i] & hiddenSquishedSingles;
         if (value) {
-          // If there there is more than one value, then this cell has
-          // has multiple hidden singles, which is a conflict.
+          // If there is more than one value, then this cell has multiple
+          // hidden singles, which is a conflict.
           if (value & (value - 1)) return false;
           // Unsquish the value.
           const unsquishedValue = value | (value << squishOffset) | (value << squishOffset2);
@@ -2479,19 +2476,17 @@ export class RequiredValues extends SudokuConstraintHandler {
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     const offset = geometry.valueOffset;
-
-    this._cellExclusions = cellExclusions;
     const cells = this.cells;
 
     this._valueMask = LookupTables.fromOffsetValuesArray(this._values, offset);
     this._singleValues = LookupTables.fromOffsetValuesArray(
       this._values.filter(v => this._valueCounts.get(v) === 1), offset);
-    // Repeated values is an array of masks [v_n, otherValues_n, ...]
+    // Repeated values is an array of [v_n, count_n, ...].
     this._repeatedValues = [];
     for (const [value, count] of this._valueCounts) {
       if (count > 1) {
         const v = LookupTables.fromOffsetValue(value, offset);
-        this._repeatedValues.push(v, count, this._valueMask & ~v);
+        this._repeatedValues.push(v, count);
       }
     }
 
@@ -2528,7 +2523,7 @@ export class RequiredValues extends SudokuConstraintHandler {
     const numCells = cells.length;
     const strict = this._strict;
 
-    for (let i = 0; i < repeatedValues.length; i += 3) {
+    for (let i = 0; i < repeatedValues.length; i += 2) {
       const target = repeatedValues[i];
       const targetCount = repeatedValues[i + 1];
 
@@ -2646,23 +2641,25 @@ export class SumLine extends SudokuConstraintHandler {
     const cells = this.cells;
     const numCells = cells.length;
     const sum = this._sum;
+    const stateMask = (1 << sum) - 1;
     const states = this._states;
 
     // Forward pass to determine the possible partial sums at each cell
     // boundary, based on what came before on the line.
     const valueOffset = this._valueOffset;
     for (let i = 0; i < numCells; i++) {
+      const state = states[i];
       let nextState = 0;
 
       let values = grid[cells[i]];
       while (values) {
         const v = values & -values;
         values ^= v;
-        nextState |= states[i] << LookupTables.toOffsetValue(v, valueOffset);
+        nextState |= state << LookupTables.toOffsetValue(v, valueOffset);
       }
 
       nextState |= (nextState >> sum) & 1;
-      states[i + 1] = nextState;
+      states[i + 1] = nextState & stateMask;
     }
 
     states[0] = (states[numCells] &= states[0]);
@@ -2672,6 +2669,9 @@ export class SumLine extends SudokuConstraintHandler {
     // eliminate cell values that are inconsistent with the possible partial
     // sums at either boundary.
     for (let i = numCells - 1; i >= 0; i--) {
+      const beforeState = states[i];
+      const afterState = states[i + 1];
+      const shiftedAfter = afterState | ((afterState & 1) << sum);
       let newBefore = 0;
 
       let values = grid[cells[i]];
@@ -2680,17 +2680,16 @@ export class SumLine extends SudokuConstraintHandler {
         const v = values & -values;
         values ^= v;
 
-        const afterState = states[i + 1];
-        const possibleBefore = (afterState | ((afterState & 1) << sum)) >> LookupTables.toOffsetValue(v, valueOffset);
+        const possibleBefore = shiftedAfter >> LookupTables.toOffsetValue(v, valueOffset);
         newBefore |= possibleBefore;
-        if ((possibleBefore & states[i])) {
+        if (possibleBefore & beforeState) {
           possibleValues |= v;
         }
       }
       if (!possibleValues) return false;
       grid[cells[i]] = possibleValues;
 
-      states[i] &= newBefore;
+      states[i] = beforeState & newBefore;
     }
 
     return true;
@@ -2937,7 +2936,6 @@ export class CountingCircles extends SudokuConstraintHandler {
       if (!(initialGridCells[this.cells[i]] &= allowedValues)) return false;
     }
     this._combinations = new Uint16Array(combinations);
-    this._numValues = numValues;
 
     this._exclusionGroups = exclusionGroups;
     this._exclusionGroupsSeen = new Uint16Array(exclusionGroups.length);
@@ -3132,8 +3130,6 @@ export class CountDistinct extends SudokuConstraintHandler {
 
     CountDistinct._ensureScratch(numCells);
     this._numUnfixed = 0;
-    this._reachA = 0;       // values reachable from a free value (set per call)
-    this._freeCellDom = 0;  // union of free cells' effective domains (set per call)
 
     const maxPossible = Math.min(numCells, geometry.numValues);
     const rangeMask =
@@ -4102,12 +4098,9 @@ export class EqualSizePartitions extends SudokuConstraintHandler {
     this._mask1 = LookupTables.fromOffsetValuesArray(this._partition1, offset);
     this._mask2 = LookupTables.fromOffsetValuesArray(this._partition2, offset);
 
-    const cells = this.cells;
-    const excludeValues = ~(this._mask1 | this._mask2);
-    if (excludeValues) {
-      for (const cell of cells) {
-        if (!(initialGridCells[cell] &= ~excludeValues)) return false;
-      }
+    const allowedValues = this._mask1 | this._mask2;
+    for (const cell of this.cells) {
+      if (!(initialGridCells[cell] &= allowedValues)) return false;
     }
 
     return true;
@@ -4149,14 +4142,15 @@ export class EqualSizePartitions extends SudokuConstraintHandler {
     // If one partition has the target count, then all the other cells must
     // be in the other partition.
     if (partition1Count === targetCount || partition2Count === targetCount) {
-      const [maskToKeep, maskToRemove] = partition1Count === targetCount ?
-        [mask2, mask1] : [mask1, mask2];
+      const isP1Full = partition1Count === targetCount;
+      const maskToKeep = isP1Full ? mask2 : mask1;
+      const maskToRemove = isP1Full ? mask1 : mask2;
       for (let i = 0; i < numCells; i += 1) {
         const cell = cells[i];
         const v = grid[cell];
-        if (v & maskToKeep) {
-          grid[cell] &= ~maskToRemove;
-          if (v & maskToRemove) pQueue.addForCell(cell);
+        if ((v & maskToKeep) && (v & maskToRemove)) {
+          grid[cell] = v & ~maskToRemove;
+          pQueue.addForCell(cell);
         }
       }
     }
@@ -4371,7 +4365,7 @@ export class Or extends SudokuConstraintHandler {
     // state = [finalHandlerIndex|numRemainingHandlers, ...handlerStates]
     // For state[0] The 16th bit is a flag which determine if we are counting
     // handlers or if we've reached the final handler.
-    // THe handlerStates show which handlers are still valid.
+    // The handlerStates show which handlers are still valid.
     this._numHandlerStates = (this._handlers.length + 15) >> 4;
     const state = new Array(1 + this._numHandlerStates).fill(0);
     for (let i = 0; i < this._handlers.length; i++) {
