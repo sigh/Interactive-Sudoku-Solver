@@ -190,4 +190,37 @@ await runTest('offset=0: unchanged behavior', () => {
   assert.equal(handler.enforceConsistency(grid, acc), false);
 });
 
+await runTest('Rellik sum=0: trivially satisfied on 1-indexed grid, forbids 0 on 0-indexed grid', () => {
+  assert.throws(() => new Rellik([0, 1], -1), /Invalid sum/);
+  assert.throws(() => new Rellik([0, 1], 1.5), /Invalid sum/);
+
+  // 1-indexed: no non-empty subset sums to 0.
+  {
+    const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
+    const handler = new Rellik([0, 1], 0);
+    context.initializeHandler(handler);
+    context.grid[0] = valueMask(1);
+    context.grid[1] = valueMask(2);
+    assert.equal(handler.enforceConsistency(context.grid, createAccumulator()), true);
+  }
+
+  // 0-indexed: external 0 (internal 1) is forbidden, but non-zero values pass.
+  {
+    const geometry = CellGeometry.fromGridSize(1, 4, null, -1);
+    const context = new GridTestContext({ geometry });
+    const handler = new Rellik([0, 1], 0);
+    context.initializeHandler(handler);
+    context.grid[0] = valueMask(1, 2); // ext {0, 1}
+    context.grid[1] = valueMask(2, 3); // ext {1, 2}
+    const acc = createAccumulator();
+    assert.equal(handler.enforceConsistency(context.grid, acc), true);
+    assert.equal(context.grid[0], valueMask(2), 'external 0 should be stripped');
+    assertTouched(acc, [0]);
+
+    // Forced external 0 conflicts.
+    context.grid[0] = valueMask(1);
+    assert.equal(handler.enforceConsistency(context.grid, createAccumulator()), false);
+  }
+});
+
 logSuiteComplete('rellik.test.js');

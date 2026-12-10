@@ -490,4 +490,47 @@ await runTest('Lunchbox returns false for impossible sum with restricted values'
   assert.equal(result, false, 'should fail when sum exceeds maxSum for effective values');
 });
 
+await runTest('offset: remapped distance range allows valid 0-indexed sums and rejects impossible ones', () => {
+  // 4-cell 0-3 house, sum = 1: valid config [0, 1, 3, 2] has distance 2.
+  // In 1-based sums, sum=1 is impossible (min interior value is 2), so failing
+  // to recompute _distances after offset remapping wrongly rejected this.
+  {
+    const geometry = CellGeometry.fromGridSize(1, 4, null, -1);
+    const context = new GridTestContext({ geometry });
+    const handler = new Lunchbox([0, 1, 2, 3], 1);
+    assert.equal(context.initializeHandler(handler), true);
+
+    const grid = context.grid;
+    grid[0] = valueMask(1); // ext 0
+    grid[1] = valueMask(2); // ext 1
+    grid[2] = valueMask(4); // ext 3
+    grid[3] = valueMask(3); // ext 2
+    assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
+  }
+
+  // 9-cell 0-8 house, sum = 3: valid config [0, 1, 2, 8, ...] has distance 3
+  // (1-based sum=3 only allows distance 2).
+  {
+    const geometry = CellGeometry.fromGridSize(1, 9, null, -1);
+    const context = new GridTestContext({ geometry });
+    const handler = new Lunchbox([0, 1, 2, 3, 4, 5, 6, 7, 8], 3);
+    assert.equal(context.initializeHandler(handler), true);
+
+    const grid = context.grid;
+    grid[0] = valueMask(1); // ext 0
+    grid[1] = valueMask(2); // ext 1
+    grid[2] = valueMask(3); // ext 2
+    grid[3] = valueMask(9); // ext 8
+    assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
+  }
+
+  // 9-cell 0-8 house, max external interior sum is 1+2+3+4+5+6+7 = 28; sum=29 fails init.
+  {
+    const geometry = CellGeometry.fromGridSize(1, 9, null, -1);
+    const context = new GridTestContext({ geometry });
+    const handler = new Lunchbox([0, 1, 2, 3, 4, 5, 6, 7, 8], 29);
+    assert.equal(context.initializeHandler(handler), false);
+  }
+});
+
 logSuiteComplete('lunchbox.test.js');

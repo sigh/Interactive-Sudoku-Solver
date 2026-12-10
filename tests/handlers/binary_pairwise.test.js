@@ -138,4 +138,23 @@ await runTest('fewer than 2 cells is a trivially satisfied no-op', () => {
   assert.equal(context.initializeHandler(none), true);
 });
 
+await runTest('exactCombinationsTable rejects incompatible pairs and triples', () => {
+  // Whisper key: |a - b| >= 5 on 1-9.
+  const key = fnToBinaryKey((a, b) => Math.abs(a - b) >= 5, 9);
+  const exact = BinaryPairwise._exactCombinationsTable(key, 9);
+  assert.equal(exact[valueMask(1, 2)], 0, '{1,2} violates |a-b| >= 5');
+  assert.equal(exact[valueMask(6, 7)], 0, '{6,7} violates |a-b| >= 5');
+  assert.equal(exact[valueMask(1, 6, 7)], 0, '{1,6,7} violates |6-7| >= 5');
+  assert.equal(exact[valueMask(1, 6)], 1, '{1,6} satisfies |a-b| >= 5');
+
+  // 3-cell all-different Whisper clique over {1, 6, 7} has no valid triple.
+  const context = new GridTestContext({ gridSize: [1, 9], numValues: 9 });
+  const handler = new BinaryPairwise(key, 0, 1, 2);
+  assert.equal(context.initializeHandler(handler), true);
+  context.grid[0] = valueMask(1, 6, 7);
+  context.grid[1] = valueMask(1, 6, 7);
+  context.grid[2] = valueMask(1, 6, 7);
+  assert.equal(handler.enforceConsistency(context.grid, createAccumulator()), false);
+});
+
 logSuiteComplete('binary_pairwise.test.js');

@@ -1057,11 +1057,13 @@ export class BinaryPairwise extends SudokuConstraintHandler {
     const combinations = 1 << numValues;
     const exactCombinations = new Uint8Array(combinations);
     // Seed the table with all valid pairs.
-    for (let i = 0; i < combinations; i++) {
-      for (let j = 0; j < numValues; j++) {
-        const v = (1 << i) | (1 << j);
-        if (table[v]) {
-          exactCombinations[v] = 1;
+    for (let i = 0; i < numValues; i++) {
+      const vi = 1 << i;
+      const allowed = table[vi];
+      for (let j = i + 1; j < numValues; j++) {
+        const vj = 1 << j;
+        if (allowed & vj) {
+          exactCombinations[vi | vj] = 1;
         }
       }
     }
@@ -1647,9 +1649,10 @@ export class Lunchbox extends SudokuConstraintHandler {
         combinations[d] = allCombinations[s]?.[d] || this._combinations[0];
       }
       this._combinations = combinations;
+      this._distances = Lunchbox._distanceRangeForRow(combinations);
     }
 
-    return true;
+    return this._distances[0] <= this._distances[1];
   }
 
   exclusionCells() {
@@ -1696,25 +1699,19 @@ export class Lunchbox extends SudokuConstraintHandler {
     return table;
   });
 
+  static _distanceRangeForRow(row) {
+    let dMin = 0;
+    while (dMin < row.length && !row[dMin].length) dMin++;
+    let dMax = row.length - 1;
+    while (dMax >= dMin && !row[dMax].length) dMax--;
+    return [dMin, dMax];
+  }
+
   // Distance range between the sentinels for each possible sum.
   // Map combination to [min, max].
   static _distanceRange = memoize((numValues) => {
-    const combinations = this._combinationsFor(numValues);
-    const maxSum = this._maxSum(numValues);
-
-    let table = [];
-    for (let i = 0; i <= maxSum; i++) {
-      let row = combinations[i];
-
-      let j = 0;
-      while (j < row.length && !row[j].length) j++;
-      let dMin = j;
-      while (j < row.length && row[j].length) j++;
-      let dMax = j - 1;
-
-      table.push([dMin, dMax]);
-    }
-    return table;
+    return this._combinationsFor(numValues).map(
+      row => this._distanceRangeForRow(row));
   });
 
   // Scratch buffers for reuse so we don't have to create arrays at runtime.
@@ -3952,6 +3949,9 @@ export class Rellik extends SudokuConstraintHandler {
   constructor(cells, sum) {
     super(cells);
     this._sum = +sum;
+    if (!Number.isInteger(this._sum) || this._sum < 0) {
+      throw new InvalidConstraintError('Invalid sum for Rellik constraint: ' + sum);
+    }
     this._remainders = new BitSet(this._sum + 1);
   }
 
@@ -4029,8 +4029,12 @@ export class Rellik extends SudokuConstraintHandler {
       }
     }
 
-    // Fail if remainder of 0 is possible.
-    if (remainders.has(0)) return false;
+    // Fail if a non-empty subset of forced values achieves remainder 0.
+    // For sum === 0, bit 0 is the empty subset, so only a forced 0 conflicts.
+    if (sum ? remainders.has(0) :
+      (valueOffset < 0 && (forcedValues & LookupTables.fromOffsetValue(0, valueOffset)))) {
+      return false;
+    }
 
     // Remove any non-forced candidate that completes a forbidden sum with a
     // subset of the forced values.
