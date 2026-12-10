@@ -66,6 +66,16 @@ const MULTI_DOOR = 0xfffe;
 // See handler_docs/connected_values.md for the algorithm and its soundness
 // arguments; § references below are into that document.
 export class ConnectedValues extends SudokuConstraintHandler {
+  static _traversalBuffer = new Uint16Array(0);
+  static _states = new Uint8Array(0);
+
+  static _ensureScratch(numCells) {
+    if (ConnectedValues._traversalBuffer.length < numCells) {
+      ConnectedValues._traversalBuffer = new Uint16Array(numCells);
+      ConnectedValues._states = new Uint8Array(numCells + 1);
+    }
+  }
+
   // `sets` maps each value set to its exact region size (0/null =
   // unconstrained). Sets are pairwise disjoint; a multi-value set must be
   // the only one.
@@ -78,8 +88,6 @@ export class ConnectedValues extends SudokuConstraintHandler {
     this._valueMasks = null;
     this._sizes = null;
     this._neighbors = null;
-    this._traversalBuffer = null;
-    this._states = null;
   }
 
   sets() {
@@ -96,15 +104,14 @@ export class ConnectedValues extends SudokuConstraintHandler {
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
-    const lookupTables = LookupTables.get(geometry.numValues);
+    const minValue = 1 + geometry.valueOffset;
+    const maxValue = geometry.numValues + geometry.valueOffset;
     this._valueMasks = [...this._sets.keys()].map((values) => {
-      const valueMask = LookupTables.fromOffsetValuesArray(
-        values, geometry.valueOffset);
-      if (!valueMask || (valueMask & ~lookupTables.allValues)) {
+      if (!values.length || values.some(v => v < minValue || v > maxValue)) {
         throw new InvalidConstraintError(
           'Connected Values values must be valid grid values.');
       }
-      return valueMask;
+      return LookupTables.fromOffsetValuesArray(values, geometry.valueOffset);
     });
     this._sizes = [...this._sets.values()].map(size => size || 0);
     // With multiple sets, a decided cell's candidates must identify one set.
@@ -136,12 +143,11 @@ export class ConnectedValues extends SudokuConstraintHandler {
         'Connected Values must cover the grid or a whole var-cell group.');
     }
     this._neighbors = layerNeighborTable(geometry, cellOffset, numCells);
-    this._traversalBuffer = new Uint16Array(numCells);
-    this._states = new Uint8Array(numCells + 1);
+    ConnectedValues._ensureScratch(numCells);
 
-    // Disjoint sets need disjoint regions: sizes summing past the layer are
-    // unsatisfiable.
-    return this._sizes.reduce((a, b) => a + b, 0) <= numCells;
+    // Disjoint sets need disjoint non-empty regions: sizes (each >= 1) summing
+    // past the layer are unsatisfiable.
+    return this._sizes.reduce((a, b) => a + (b || 1), 0) <= numCells;
   }
 
   enforceConsistency(grid, pQueue) {
@@ -157,28 +163,23 @@ export class ConnectedValues extends SudokuConstraintHandler {
     const numCells = this.cells.length;
     const valueMask = this._valueMasks[s];
     const size = this._sizes[s];
-    const states = this._states;
+    const states = ConnectedValues._states;
+    states[numCells] = EXCLUDED;
 
-    // Any decided cell can seed the search (§3).
+    // Classify every cell branchlessly into EXCLUDED (0), UNDECIDED (1),
+    // or DECIDED (3). Any decided cell can seed the search (§3).
+    const notMask = ~valueMask;
     let numPossible = 0;
     let numDecided = 0;
-    let firstPossible = 0;
     let seedCell = 0;
     for (let i = 0; i < numCells; i++) {
       const value = grid[cellOffset + i];
-      if (!(value & valueMask)) {
-        states[i] = EXCLUDED;
-        continue;
-      }
-      if (!numPossible) firstPossible = i;
-      numPossible++;
-      if (value & ~valueMask) {
-        states[i] = UNDECIDED;
-      } else {
-        states[i] = DECIDED;
-        numDecided++;
-        seedCell = i;
-      }
+      const inSet = -(value & valueMask) >>> 31;
+      const decided = inSet & (((value & notMask) - 1) >>> 31);
+      states[i] = inSet | (decided << 1);
+      numPossible += inSet;
+      numDecided += decided;
+      seedCell += (i - seedCell) & -decided;
     }
 
     // The region holds every decided cell, `size` cells if given, and at
@@ -190,10 +191,9 @@ export class ConnectedValues extends SudokuConstraintHandler {
       // No seed, nothing to deduce — unless every possible cell is in the
       // region (§7.3): then the first seeds the search that decides the rest.
       if (numPossible > target) return true;
-      this._resolveUndecidedState(
+      seedCell = this._resolveUndecidedState(
         grid, pQueue, valueMask, UNDECIDED, DECIDED, 1);
       numDecided = 1;
-      seedCell = firstPossible;
     }
 
     // Prune what the search cannot reach; a size bounds the path cost (§7.2).
@@ -242,15 +242,14 @@ export class ConnectedValues extends SudokuConstraintHandler {
   _reach(budget, seedCell, numDecided, numPossible, minBlobs) {
     const numCells = this.cells.length;
     const neighbors = this._neighbors;
-    const buffer = this._traversalBuffer;
-    const states = this._states;
+    const buffer = ConnectedValues._traversalBuffer;
+    const states = ConnectedValues._states;
 
     let head = 0;
     let levelEnd = 0;
     let queueEnd = 0;
     let remainingBudget = budget;
     let decidedSeen = 0;
-    let undecidedSeen = 0;
     let numBlobs = 0;
     let anySingleDoor = false;
     let seed = seedCell;
@@ -279,7 +278,6 @@ export class ConnectedValues extends SudokuConstraintHandler {
                 if (remainingBudget <= 0) continue;
                 states[neighbor] = UNDECIDED | VISITED;
                 buffer[queueEnd++] = neighbor;
-                undecidedSeen++;
               }
               if (door !== neighbor) {
                 door = door === NO_CELL ? neighbor : MULTI_DOOR;
@@ -292,12 +290,13 @@ export class ConnectedValues extends SudokuConstraintHandler {
         continue;
       }
 
-      if (head === queueEnd || decidedSeen + undecidedSeen === numPossible) break;
+      if (head === queueEnd || decidedSeen + queueEnd === numPossible) break;
       if (head === levelEnd) {
         levelEnd = queueEnd;
-        // Past the budget only unseen decided cells matter.
-        if (--remainingBudget <= 0 && decidedSeen === numDecided) break;
+        remainingBudget--;
       }
+      // Past the budget only unseen decided cells matter.
+      if (remainingBudget <= 0 && decidedSeen === numDecided) break;
 
       // Walk a blob first, then re-read this cell, so it is counted once (§3.1).
       const offset = buffer[head] << 2;
@@ -311,30 +310,33 @@ export class ConnectedValues extends SudokuConstraintHandler {
         if (state === UNDECIDED && remainingBudget > 0) {
           states[neighbor] = UNDECIDED | VISITED;
           buffer[queueEnd++] = neighbor;
-          undecidedSeen++;
         }
       }
       if (seed === NO_CELL) head++;
     }
 
     if (decidedSeen < numDecided) return -1;
-    return (undecidedSeen << 1) | +(anySingleDoor && numBlobs >= minBlobs);
+    return (queueEnd << 1) | +(anySingleDoor && numBlobs >= minBlobs);
   }
 
   // Resolves the first `count` undecided cells in `fromState` into or out of
-  // the set, per `toState`. Never empties a domain: an undecided cell holds
-  // candidates on both sides of the value mask.
+  // the set, per `toState`, returning the last resolved cell index. Never
+  // empties a domain: an undecided cell holds candidates on both sides of the
+  // value mask.
   _resolveUndecidedState(grid, pQueue, valueMask, fromState, toState, count) {
     const cellOffset = this.cells[0];
-    const states = this._states;
+    const states = ConnectedValues._states;
     const mask = toState === DECIDED ? valueMask : ~valueMask;
+    let last = 0;
     for (let i = 0; count; i++) {
       if (states[i] !== fromState) continue;
       states[i] = toState;
       grid[cellOffset + i] &= mask;
       pQueue.addForCell(cellOffset + i);
+      last = i;
       count--;
     }
+    return last;
   }
 
   // Door-forcing rounds to a fixed point (§4.3), stopping once `maxDecided`
@@ -343,8 +345,8 @@ export class ConnectedValues extends SudokuConstraintHandler {
     const cellOffset = this.cells[0];
     const numCells = this.cells.length;
     const neighbors = this._neighbors;
-    const buffer = this._traversalBuffer;
-    const states = this._states;
+    const buffer = ConnectedValues._traversalBuffer;
+    const states = ConnectedValues._states;
 
     while (true) {
       // The scan marks cells VISITED; start each round from clear marks.
@@ -364,8 +366,7 @@ export class ConnectedValues extends SudokuConstraintHandler {
         states[i] = DECIDED | VISITED;
         numVisited++;
         while (stackTop < numCells) {
-          const cell = buffer[stackTop++];
-          const offset = cell << 2;
+          const offset = buffer[stackTop++] << 2;
           for (let dir = 0; dir < 4; dir++) {
             const neighbor = neighbors[offset + dir];
             const state = states[neighbor];
@@ -462,9 +463,12 @@ export class ConnectedBorder extends SudokuConstraintHandler {
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
-    if (this._values.length !== 2) {
+    const minValue = 1 + geometry.valueOffset;
+    const maxValue = geometry.numValues + geometry.valueOffset;
+    if (this._values.length !== 2 || this._values[0] === this._values[1] ||
+      this._values.some(v => v < minValue || v > maxValue)) {
       throw new InvalidConstraintError(
-        'Connected border rule requires exactly two values.');
+        'Connected border rule requires two distinct valid grid values.');
     }
     this._setMask = LookupTables.fromOffsetValuesArray(
       this._values, geometry.valueOffset);
@@ -511,13 +515,12 @@ export class ConnectedBorder extends SudokuConstraintHandler {
       prev = v;
       gapUnion = 0;
     }
-    if (transitions === 0) return true;
-    if (!needsStrip) return true;
+    if (!transitions || !needsStrip) return true;
 
     // Enforcement pass: the same lap, stripping each gap flanked by matching
     // tokens. One lap reaches the fixed point (§5.3).
     let prevToken = first;
-    let gapStart = start + 1;
+    let gapStart = start + 1 >= numPerimeter ? 0 : start + 1;
     for (let step = 1; step <= numPerimeter; step++) {
       let j = start + step;
       if (j >= numPerimeter) j -= numPerimeter;

@@ -196,8 +196,10 @@ await runTest('ConnectedValues: cells must cover a whole layer', () => {
 
 await runTest('ConnectedValues: invalid values are rejected', () => {
   const context = makeContext();
-  const handler = new ConnectedValues(context.geometry.numGridCells, 0, new Map([[[5], 0]]));
-  assert.throws(() => initHandler(context, handler), InvalidConstraintError);
+  for (const values of [[], [0], [5], [33]]) {
+    const handler = new ConnectedValues(context.geometry.numGridCells, 0, new Map([[values, 0]]));
+    assert.throws(() => initHandler(context, handler), InvalidConstraintError);
+  }
 });
 
 await runTest('ConnectedValues: full-grid var cell group uses grid adjacency', () => {
@@ -850,6 +852,7 @@ await runTest('ConnectedValues size: sizes past the layer are unsatisfiable', ()
   for (const sets of [
     new Map([[[1], 17]]),            // single size larger than the layer
     new Map([[[1], 10], [[2], 7]]),  // disjoint sizes jointly overfull
+    new Map([[[1], 16], [[2], 0]]),  // unconstrained set still needs >= 1 cell
   ]) {
     const handler = new ConnectedValues(context.geometry.numGridCells, 0, sets);
     const result = context.initializeHandler(handler, {
@@ -1012,9 +1015,9 @@ await runTest('ConnectedBorder: strips gaps between same-set cells', () => {
   assert.equal(noBorder2[1], valueMask(1, 2));
 });
 
-await runTest('ConnectedBorder: requires exactly two values', () => {
+await runTest('ConnectedBorder: requires two distinct valid values', () => {
   const context = makeContext();
-  for (const values of [[1], [1, 2, 3]]) {
+  for (const values of [[1], [1, 2, 3], [1, 1], [1, 33]]) {
     const handler = new ConnectedBorder(BORDER_4X4, values);
     assert.throws(() => initHandler(context, handler), InvalidConstraintError);
   }
