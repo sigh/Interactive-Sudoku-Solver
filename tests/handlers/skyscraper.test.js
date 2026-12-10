@@ -689,6 +689,24 @@ await runTest('Skyscraper offset: propagation with zero candidate in first cell'
   assert.ok(grid[0] & valueMask0(2), 'first cell should keep non-zero candidate');
 });
 
+await runTest('Skyscraper offset: prunes zero from first cell when cell 1 cannot start visible sequence', () => {
+  // 4-cell 0-3 line, visibility=2, cell 1 is fixed to max (3).
+  // If cell 0 = 0, only 3 is visible (vis=1), so cell 0 cannot be 0.
+  const geometry = CellGeometry.fromGridSize(1, 4, null, -1);
+  const context = new GridTestContext({ geometry });
+  const handler = new Skyscraper(context.cells(), 2);
+  context.initializeHandler(handler);
+
+  const grid = context.grid;
+  grid[0] = valueMask0(0, 2);
+  grid[1] = valueMask0(3);
+  grid[2] = valueMask0(0, 1, 2);
+  grid[3] = valueMask0(0, 1, 2);
+
+  assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
+  assert.equal(grid[0], valueMask0(2), 'zero should be pruned from cells[0]');
+});
+
 await runTest('Skyscraper offset=0: unchanged behavior with no zero values', () => {
   // Standard 1-indexed 4x4, visibility=4. Should force ascending 1,2,3,4.
   const context = new GridTestContext({ gridSize: [1, 4] });

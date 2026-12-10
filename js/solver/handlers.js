@@ -1391,7 +1391,7 @@ export class Skyscraper extends SudokuConstraintHandler {
     // All the values in the first cell are valid for visibility === 1.
     // With 0-based values, external 0 (internal 1) doesn't count as visible.
     forwardStates[0][0] = grid[cells[0]] & ~zeroMask;
-    const firstCellZero = grid[cells[0]] & zeroMask;
+    let firstCellZero = grid[cells[0]] & zeroMask;
 
     // Forward pass to determine the possible heights for each visibility.
     let lastMaxHeightIndex = numCells - 1;
@@ -1500,7 +1500,9 @@ export class Skyscraper extends SudokuConstraintHandler {
       // If the first cell could be zero, cell 1's backward-validated
       // values are valid as the first visible building.
       if (firstCellZero && i === 1) {
-        valueMask |= backwardStates[1][0] & grid[cells[1]];
+        const cell1Start = backwardStates[1][0] & grid[cells[1]];
+        if (cell1Start) valueMask |= cell1Start;
+        else firstCellZero = 0;
       }
 
       if (!(grid[cells[i]] &= valueMask)) return false;
