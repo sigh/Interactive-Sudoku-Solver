@@ -2949,6 +2949,49 @@ export class CountingCircles extends SudokuConstraintHandler {
     return combinations;
   });
 
+  static _buildPartitions(cells, cellExclusions, geometry) {
+    const partitions = [];
+    const seen = new Set();
+    const addPartition = (groups) => {
+      if (!groups.length) return;
+      for (const g of groups) {
+        if (g.length > 1 && !cellExclusions.areMutuallyExclusive(g)) return;
+      }
+      const key = groups.map(g => sortedArrayCopy(g).join(',')).sort().join('|');
+      if (seen.has(key)) return;
+      seen.add(key);
+      partitions.push(groups);
+    };
+
+    addPartition(HandlerUtil.findExclusionGroups(cells, cellExclusions).groups);
+
+    const numGridCells = geometry.numGridCells;
+    if (cells.every(c => c < numGridCells)) {
+      const cellSet = new Set(cells);
+      const regionSets = [
+        SudokuConstraintBase.rowRegions(geometry),
+        SudokuConstraintBase.colRegions(geometry),
+        SudokuConstraintBase.boxRegions(geometry),
+      ];
+      for (const regions of regionSets) {
+        if (!regions?.length) continue;
+        const groups = [];
+        let covered = 0;
+        for (const region of regions) {
+          const g = region.filter(c => cellSet.has(c));
+          if (g.length) {
+            groups.push(g);
+            covered += g.length;
+          }
+        }
+        if (covered === cells.length) addPartition(groups);
+      }
+    }
+
+    partitions.sort((a, b) => a.length - b.length);
+    return partitions;
+  }
+
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     const numCells = this.cells.length;
     const valueOffset = geometry.valueOffset;
@@ -2957,18 +3000,18 @@ export class CountingCircles extends SudokuConstraintHandler {
     // A failed init leaves the handler in the set, so enforceConsistency still runs.
     // No combinations means no allowed values, which it already rejects.
     this._combinations = CountingCircles._emptyCombinations;
-    this._exclusionGroups = [];
+    this._partitions = [];
 
     const allValues = HandlerUtil.cellsAllValues(initialGridCells, this.cells);
     if (!allValues) return false;
-    const exclusionGroups = HandlerUtil.findExclusionGroups(
-      this.cells, cellExclusions).groups;
+    const rawPartitions = CountingCircles._buildPartitions(
+      this.cells, cellExclusions, geometry);
 
     // With offset, external 0 can't appear (0 occurrences = conflict),
-    // and no value can exceed the number of exclusion groups.
+    // and no value can exceed the smallest exclusion partition.
     const maxExternalValue = Math.min(
       LookupTables.maxValue(allValues) + valueOffset,
-      exclusionGroups.length);
+      rawPartitions[0].length);
     let combinations =
       CountingCircles._sumCombinations(maxExternalValue)[numCells];
     if (!combinations) return false;
@@ -2986,28 +3029,36 @@ export class CountingCircles extends SudokuConstraintHandler {
     }
     this._combinations = new Uint16Array(combinations);
 
-    this._exclusionGroups = exclusionGroups;
-    if (CountingCircles._groupMasks.length < exclusionGroups.length) {
-      CountingCircles._groupMasks = new Uint16Array(exclusionGroups.length);
+    let totalGroups = 0;
+    this._partitions = rawPartitions.map(groups => {
+      const maskOffset = totalGroups;
+      totalGroups += groups.length;
+      return {
+        groups,
+        maskOffset,
+        // Complements to the exclusion groups; only needed for non-singletons.
+        complements: groups.map(
+          g => g.length > 1 ? cellExclusions.getListExclusions(g) : null),
+      };
+    });
+    if (CountingCircles._groupMasks.length < totalGroups) {
+      CountingCircles._groupMasks = new Uint16Array(totalGroups);
     }
-
-    // Complements to the exclusions groups.
-    // Only for non-singletons, as the complements are otherwise unused.
-    this._exclusionComplements = exclusionGroups.map(
-      g => g.length > 1 ? cellExclusions.getListExclusions(g) : null);
 
     return true;
   }
 
-  static _scanGroups(grid, groups) {
+  static _scanGroups(grid, partitions) {
     const groupMasks = this._groupMasks;
     const fixedCounts = this._fixedCounts;
     let allValues = 0;
     let fixedValues = 0;
     let unfixedValues = 0;
     fixedCounts.fill(0);
-    for (let i = 0; i < groups.length; i++) {
-      const group = groups[i];
+
+    const groups0 = partitions[0].groups;
+    for (let i = 0; i < groups0.length; i++) {
+      const group = groups0[i];
       let gMask = 0;
       for (let k = 0; k < group.length; k++) {
         const v = grid[group[k]];
@@ -3022,6 +3073,19 @@ export class CountingCircles extends SudokuConstraintHandler {
       groupMasks[i] = gMask;
       allValues |= gMask;
     }
+
+    for (let p = 1; p < partitions.length; p++) {
+      const { groups, maskOffset } = partitions[p];
+      for (let i = 0; i < groups.length; i++) {
+        const group = groups[i];
+        let gMask = 0;
+        for (let k = 0; k < group.length; k++) {
+          gMask |= grid[group[k]];
+        }
+        groupMasks[maskOffset + i] = gMask;
+      }
+    }
+
     const scanResult = this._scanResult;
     scanResult[0] = allValues;
     scanResult[1] = fixedValues;
@@ -3029,11 +3093,11 @@ export class CountingCircles extends SudokuConstraintHandler {
     return scanResult;
   }
 
-  _enforceExactGroups(grid, v) {
-    const groups = this._exclusionGroups;
-    const groupMasks = CountingCircles._groupMasks;
+  static _enforceExactGroups(grid, partition, v) {
+    const { groups, maskOffset, complements } = partition;
+    const groupMasks = this._groupMasks;
     for (let i = 0; i < groups.length; i++) {
-      if (!(groupMasks[i] & v)) continue;
+      if (!(groupMasks[maskOffset + i] & v)) continue;
       const group = groups[i];
       let uniqueCell = -1;
       let count = 0;
@@ -3051,7 +3115,7 @@ export class CountingCircles extends SudokuConstraintHandler {
         grid[uniqueCell] = v;
       } else {
         // Otherwise remove it from complement groups.
-        const complement = this._exclusionComplements[i];
+        const complement = complements[i];
         for (let k = 0; k < complement.length; k++) {
           if (!(grid[complement[k]] &= ~v)) return false;
         }
@@ -3061,16 +3125,18 @@ export class CountingCircles extends SudokuConstraintHandler {
   }
 
   enforceConsistency(grid, pQueue) {
+    const combinations = this._combinations;
+    if (!combinations.length) return false;
+
     const cells = this.cells;
     const numCells = cells.length;
-    const groups = this._exclusionGroups;
-    const groupsLen = groups.length;
+    const partitions = this._partitions;
+    const numPartitions = partitions.length;
     const groupMasks = CountingCircles._groupMasks;
     const fixedCounts = CountingCircles._fixedCounts;
 
-    // Find all current values, per-group masks, and per-value fixed counts
-    // in a single pass over the exclusion groups.
-    const scanResult = CountingCircles._scanGroups(grid, groups);
+    // Find all current values, per-group masks, and per-value fixed counts.
+    const scanResult = CountingCircles._scanGroups(grid, partitions);
     const allValues = scanResult[0];
     const fixedValues = scanResult[1];
     let unfixedValues = scanResult[2];
@@ -3078,20 +3144,16 @@ export class CountingCircles extends SudokuConstraintHandler {
     // Find which combinations are valid.
     let requiredValues = allValues;
     let allowedValues = 0;
-    {
-      const combinations = this._combinations;
-      const numCombinations = combinations.length;
-      for (let i = 0; i < numCombinations; i++) {
-        const c = combinations[i];
-        // If c doesn't contain all fixed values or contains any values not
-        // in allValues, then it can't be a valid combination.
-        if (fixedValues & ~c) continue;
-        if (c & ~allValues) continue;
-        allowedValues |= c;
-        requiredValues &= c;
-      }
-      if (!allowedValues) return false;
+    for (let i = 0; i < combinations.length; i++) {
+      const c = combinations[i];
+      // If c doesn't contain all fixed values or contains any values not
+      // in allValues, then it can't be a valid combination.
+      if (fixedValues & ~c) continue;
+      if (c & ~allValues) continue;
+      allowedValues |= c;
+      requiredValues &= c;
     }
+    if (!allowedValues) return false;
 
     // Restrict values to be valid if required.
     let dirty = false;
@@ -3106,54 +3168,61 @@ export class CountingCircles extends SudokuConstraintHandler {
     const valueOffset = this._valueOffset;
     // Iterate in reverse order as larger numbers are more constrained.
     while (allowedValues) {
-      if (dirty) {
-        unfixedValues = CountingCircles._scanGroups(grid, groups)[2];
-        dirty = false;
-      }
       const bitIndex = 31 - Math.clz32(allowedValues);
       const v = 1 << bitIndex;
       const value = bitIndex + 1 + valueOffset;
       allowedValues ^= v;
 
-      const fixedCount = fixedCounts[bitIndex];
-      if (fixedCount > value) {
-        // There are too many fixed values.
-        return false;
-      }
-      if (fixedCount === value) {
-        // All occurrences of this value are already fixed; strip it from
-        // remaining unfixed cells.
-        if (v & unfixedValues) {
-          for (let i = 0; i < numCells; i++) {
-            const cell = cells[i];
-            const gv = grid[cell];
-            if (gv !== v && (gv & v)) {
-              grid[cell] = gv ^ v;
+      for (let p = 0; p < numPartitions; p++) {
+        if (dirty) {
+          unfixedValues = CountingCircles._scanGroups(grid, partitions)[2];
+          dirty = false;
+        }
+        const fixedCount = fixedCounts[bitIndex];
+        if (fixedCount > value) return false;
+        if (fixedCount === value) {
+          // All occurrences of this value are already fixed; strip it from
+          // remaining unfixed cells.
+          if (v & unfixedValues) {
+            for (let i = 0; i < numCells; i++) {
+              const cell = cells[i];
+              const gv = grid[cell];
+              if (gv !== v && (gv & v)) {
+                grid[cell] = gv ^ v;
+              }
             }
+            dirty = true;
+          }
+          break;
+        }
+
+        const partition = partitions[p];
+        const groupsLen = partition.groups.length;
+        const maskOffset = partition.maskOffset;
+
+        let numExclusionGroups = 0;
+        for (let i = 0; i < groupsLen; i++) {
+          numExclusionGroups += (groupMasks[maskOffset + i] & v) !== 0;
+        }
+
+        if (numExclusionGroups < value) {
+          // If there are too few exclusion groups, then we can't have this value.
+          // If the value is required, then this is a conflict.
+          if (v & requiredValues) return false;
+          for (let i = 0; i < numCells; i++) {
+            if (!(grid[cells[i]] &= ~v)) return false;
           }
           dirty = true;
+          break;
         }
-        continue;
-      }
-
-      let numExclusionGroups = 0;
-      for (let i = 0; i < groupsLen; i++) {
-        numExclusionGroups += (groupMasks[i] & v) !== 0;
-      }
-
-      if (numExclusionGroups < value) {
-        // If there are too few exclusion groups, then we can't have this value.
-        // If the value is required, then this is a conflict.
-        if (v & requiredValues) return false;
-        for (let i = 0; i < numCells; i++) {
-          if (!(grid[cells[i]] &= ~v)) return false;
+        if (numExclusionGroups === value && (v & requiredValues)) {
+          // If there is an exact number of exclusion groups, each active group
+          // must contain v (also covers totalCount === value).
+          if (!CountingCircles._enforceExactGroups(grid, partition, v)) return false;
+          dirty = true;
         }
-        dirty = true;
-      } else if (numExclusionGroups === value && (v & requiredValues)) {
-        // If there is an exact number of exclusion groups, each active group
-        // must contain v (also covers totalCount === value).
-        if (!this._enforceExactGroups(grid, v)) return false;
-        dirty = true;
+        // For value === 1, all partitions agree on whether any cell contains v.
+        if (value === 1) break;
       }
     }
 

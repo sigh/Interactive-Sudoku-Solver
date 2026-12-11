@@ -221,15 +221,46 @@ await runTest('required group emptied by earlier group complement returns false'
   cellExclusions.addMutualExclusion(1, 2);
   const handler = new CountingCircles([0, 1, 2]);
   assert.equal(context.initializeHandler(handler, { cellExclusions: noExclusions(16) }), true);
-  handler._exclusionGroups = [[0, 1], [2]];
-  handler._exclusionComplements = [cellExclusions.getListExclusions([0, 1]), null];
-  assert.ok(handler._exclusionComplements[0].includes(2));
+  handler._partitions = [{
+    groups: [[0, 1], [2]],
+    maskOffset: 0,
+    complements: [cellExclusions.getListExclusions([0, 1]), null],
+  }];
+  assert.ok(handler._partitions[0].complements[0].includes(2));
 
   const grid = context.grid;
   grid[0] = valueMask(1, 2);
   grid[1] = valueMask(1, 2);
   grid[2] = valueMask(1, 2);
   assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
+});
+
+await runTest('multi-partition enforces column/box bounds when row bound is slack', () => {
+  // 4x4 Sudoku grid with standard row/col/box exclusions.
+  // 3 cells: R1C1 (0), R2C1 (4), R3C2 (9).
+  // Rows: 3 groups ([0], [4], [9]) -> slack for value 2.
+  // Cols: 2 groups ([0, 4], [9]) -> exact for value 2!
+  // With combo {1, 2} (value 3 excluded), value 2 must appear in both column
+  // groups, so R3C2 (9) must be fixed to 2 immediately.
+  const context = new GridTestContext({ gridSize: [4, 4], numValues: 4 });
+  const cellExclusions = createCellExclusions({ numCells: 16, allUnique: false });
+  // Add full 4x4 Sudoku exclusions (rows, cols, 2x2 boxes).
+  for (let i = 0; i < 16; i++) {
+    const r1 = Math.floor(i / 4), c1 = i % 4, b1 = Math.floor(r1 / 2) * 2 + Math.floor(c1 / 2);
+    for (let j = i + 1; j < 16; j++) {
+      const r2 = Math.floor(j / 4), c2 = j % 4, b2 = Math.floor(r2 / 2) * 2 + Math.floor(c2 / 2);
+      if (r1 === r2 || c1 === c2 || b1 === b2) cellExclusions.addMutualExclusion(i, j);
+    }
+  }
+  const handler = new CountingCircles([0, 4, 9]);
+  assert.equal(context.initializeHandler(handler, { cellExclusions }), true);
+
+  const grid = context.grid;
+  grid[0] = valueMask(1, 2);
+  grid[4] = valueMask(1, 2);
+  grid[9] = valueMask(1, 2);
+  assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
+  assert.equal(grid[9], valueMask(2), 'col 2 singleton group must be forced to 2');
 });
 
 await runTest('saturated value (fixedCount === value) is stripped from unfixed cells', () => {
