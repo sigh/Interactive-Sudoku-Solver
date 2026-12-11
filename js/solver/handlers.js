@@ -2961,29 +2961,26 @@ export class CountingCircles extends SudokuConstraintHandler {
 
     const allValues = HandlerUtil.cellsAllValues(initialGridCells, this.cells);
     if (!allValues) return false;
-    const numValues = LookupTables.maxValue(allValues);
+    const exclusionGroups = HandlerUtil.findExclusionGroups(
+      this.cells, cellExclusions).groups;
 
     // With offset, external 0 can't appear (0 occurrences = conflict),
-    // so valid external values are 1..(numValues+valueOffset), shifted up by
-    // -valueOffset to get internal values.
+    // and no value can exceed the number of exclusion groups.
+    const maxExternalValue = Math.min(
+      LookupTables.maxValue(allValues) + valueOffset,
+      exclusionGroups.length);
     let combinations =
-      CountingCircles._sumCombinations(numValues + valueOffset)[numCells];
+      CountingCircles._sumCombinations(maxExternalValue)[numCells];
     if (!combinations) return false;
     if (valueOffset) {
       combinations = combinations.map(c => c << (-valueOffset));
     }
 
-    const exclusionGroups = HandlerUtil.findExclusionGroups(
-      this.cells, cellExclusions).groups;
+    combinations = combinations.filter(c => !(c & ~allValues));
+    if (!combinations.length) return false;
 
-    // Restrict values to the possible sums.
-    let allowedValues = combinations.reduce((a, b) => a | b, 0);
-    // We can't have more values than exclusion groups.
-    const countFromExclusionsGroups = exclusionGroups.length - valueOffset;
-    if (countFromExclusionsGroups <= numValues) {
-      allowedValues &= (1 << countFromExclusionsGroups) - 1;
-    }
-
+    // Restrict values to the remaining possible combinations.
+    const allowedValues = combinations.reduce((a, b) => a | b, 0);
     for (let i = 0; i < numCells; i++) {
       if (!(initialGridCells[this.cells[i]] &= allowedValues)) return false;
     }
@@ -3076,7 +3073,7 @@ export class CountingCircles extends SudokuConstraintHandler {
     const scanResult = CountingCircles._scanGroups(grid, groups);
     const allValues = scanResult[0];
     const fixedValues = scanResult[1];
-    const unfixedValues = scanResult[2];
+    let unfixedValues = scanResult[2];
 
     // Find which combinations are valid.
     let requiredValues = allValues;
@@ -3110,7 +3107,7 @@ export class CountingCircles extends SudokuConstraintHandler {
     // Iterate in reverse order as larger numbers are more constrained.
     while (allowedValues) {
       if (dirty) {
-        CountingCircles._scanGroups(grid, groups);
+        unfixedValues = CountingCircles._scanGroups(grid, groups)[2];
         dirty = false;
       }
       const bitIndex = 31 - Math.clz32(allowedValues);
@@ -3118,9 +3115,25 @@ export class CountingCircles extends SudokuConstraintHandler {
       const value = bitIndex + 1 + valueOffset;
       allowedValues ^= v;
 
-      if (fixedCounts[bitIndex] > value) {
+      const fixedCount = fixedCounts[bitIndex];
+      if (fixedCount > value) {
         // There are too many fixed values.
         return false;
+      }
+      if (fixedCount === value) {
+        // All occurrences of this value are already fixed; strip it from
+        // remaining unfixed cells.
+        if (v & unfixedValues) {
+          for (let i = 0; i < numCells; i++) {
+            const cell = cells[i];
+            const gv = grid[cell];
+            if (gv !== v && (gv & v)) {
+              grid[cell] = gv ^ v;
+            }
+          }
+          dirty = true;
+        }
+        continue;
       }
 
       let numExclusionGroups = 0;
@@ -3136,7 +3149,7 @@ export class CountingCircles extends SudokuConstraintHandler {
           if (!(grid[cells[i]] &= ~v)) return false;
         }
         dirty = true;
-      } else if (numExclusionGroups === value && (v & requiredValues & unfixedValues)) {
+      } else if (numExclusionGroups === value && (v & requiredValues)) {
         // If there is an exact number of exclusion groups, each active group
         // must contain v (also covers totalCount === value).
         if (!this._enforceExactGroups(grid, v)) return false;

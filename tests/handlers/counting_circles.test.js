@@ -232,4 +232,49 @@ await runTest('required group emptied by earlier group complement returns false'
   assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
 });
 
+await runTest('saturated value (fixedCount === value) is stripped from unfixed cells', () => {
+  // 3 cells with combo {1, 2}: cell 0 is fixed to 1, cells 1 and 2 can be {1, 2, 3}.
+  // Once 1 appears once (saturated), 1 must be removed from cells 1 and 2, even
+  // when multiple values remain.
+  const context = new GridTestContext({ gridSize: [1, 6], numValues: 6 });
+  // 6 cells: valid combos include {1, 2, 3} and {1, 5}. Fix cell 0 = 1 so 1 is
+  // saturated while cells 1..5 still have {1, 2, 3, 5}.
+  const handler = new CountingCircles([0, 1, 2, 3, 4, 5]);
+  assert.equal(context.initializeHandler(handler, { cellExclusions: noExclusions(6) }), true);
+
+  const grid = context.grid;
+  grid[0] = valueMask(1);
+  for (let i = 1; i < 6; i++) grid[i] = valueMask(1, 2, 3, 5);
+
+  assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
+  assert.equal(grid[0], valueMask(1));
+  for (let i = 1; i < 6; i++) {
+    assert.equal(grid[i] & valueMask(1), 0, `cell ${i} should have saturated 1 removed`);
+    assert.equal(grid[i], valueMask(2, 3, 5));
+  }
+});
+
+await runTest('init filters combinations by exclusion group count and available values', () => {
+  // 5 cells with 3 exclusion groups (max value = 3): only {2, 3} sums to 5,
+  // so init should immediately strip 1 as well as values > 3.
+  const context = new GridTestContext({ gridSize: [1, 9], numValues: 9 });
+  const cellExclusions = createCellExclusions({ numCells: 9, allUnique: false });
+  cellExclusions.addMutualExclusion(0, 1);
+  cellExclusions.addMutualExclusion(2, 3);
+  // Groups: [0, 1], [2, 3], [4] -> 3 exclusion groups.
+  const handler = new CountingCircles([0, 1, 2, 3, 4]);
+  assert.equal(context.initializeHandler(handler, { cellExclusions }), true);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(context.grid[i], valueMask(2, 3));
+  }
+
+  // 4 cells with 2 exclusion groups (max sum 1+2 = 3 < 4): init fails immediately.
+  const context2 = new GridTestContext({ gridSize: [1, 9], numValues: 9 });
+  const cellExclusions2 = createCellExclusions({ numCells: 9, allUnique: false });
+  cellExclusions2.addMutualExclusion(0, 1);
+  cellExclusions2.addMutualExclusion(2, 3);
+  const handler2 = new CountingCircles([0, 1, 2, 3]);
+  assert.equal(context2.initializeHandler(handler2, { cellExclusions: cellExclusions2 }), false);
+});
+
 logSuiteComplete('counting_circles.test.js');
