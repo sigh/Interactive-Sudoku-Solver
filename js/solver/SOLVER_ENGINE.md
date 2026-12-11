@@ -123,10 +123,10 @@ this interface:
 
 - **`enforceConsistency(grid, pQueue)`** — inspects the
   bitmasks for its cells, removes invalid candidates, and returns `false`
-  if a conflict is detected. When it changes a cell, it must call
-  `pQueue.addForCell(cell)` so other handlers watching that cell
-  are queued. The queue automatically skips re-queuing the
-  currently-active handler for its own changes.
+  if a conflict is detected. Can call `pQueue.addForCell(cell)` to queue
+  other handlers watching a changed cell (the queue skips re-queuing the
+  currently-active handler); calling it is optional and performance-driven,
+  not required for soundness.
 - **`initialize(initialGridCells, cellExclusions, geometry, stateAllocator)`** —
   one-time setup before search begins. Can modify initial candidates and
   allocate per-branch state (see below). All handlers share the same mutable
@@ -136,6 +136,9 @@ this interface:
   in the constructor. Controls when the engine queues the handler (it is
   queued whenever any of these cells change), but does not restrict what the
   handler can access — handlers can read and write any index in `grid`.
+  `cells` may contain duplicate cell indices (a multiset, e.g. in
+  `NFAConstraint`, `SameValues`, and indexing handlers), so consumers that
+  care about unique membership versus occurrence counts must distinguish them.
   Passing no cells means the handler is never triggered by propagation; this
   is used for information-only or initialize-only handlers (e.g.,
   `GivenCandidates`, `BoxInfo`).
@@ -248,11 +251,19 @@ there for any new state-allocating handler.
 times. Follow these rules:
 
 - **No allocations.** Never create arrays, objects, or closures inside
-  `enforceConsistency`. Pre-allocate all scratch buffers as `static` class
-  fields (shared across instances) or instance fields set in
-  constructor/`initialize`. Use typed arrays (`Uint16Array`, etc.).
+  `enforceConsistency`. Reuse `static` typed-array scratch buffers (shared
+  across instances) or instance fields set in constructor/`initialize`.
+  For variable-length static scratch (sized by cell/group count), start
+  empty (`new Uint16Array(0)`) and grow lazily in `initialize` rather than
+  pre-allocating worst-case grid capacities.
 - **Only call `addForCell` when the cell actually changed.** Gate every call.
-  Unconditional `addForCell` causes cascading redundant handler invocations.
+  Unconditional `addForCell` causes cascading redundant handler invocations,
+  and omitting `addForCell` is valid when extra propagation hurts search.
+- **Separate correctness from pruning and speculative guards.** Correctness
+  bugs are wrong answers (accepting invalid solutions, rejecting valid ones)
+  or crashes/overflows on reachable states. Missing propagation is a
+  performance tradeoff, not a bug; don't add defensive guards for states
+  builders/callers cannot produce.
 - **Use bitwise assignment to update and detect conflict in one step.**
   `if (!(grid[c] &= mask)) return false;` for AND-restriction.
   `if (!(grid[c] ^= value)) return false;` for removing a known single value
@@ -319,14 +330,33 @@ The loop:
 6. Otherwise the grid state is copied to the next frame and the stack depth
    is incremented (recurse).
 
-## Conflict Scores
+## Conflict Scores & Candidate Selection
 
-`ConflictScores` (in [candidate_selector.js](candidate_selector.js)) is a
-history heuristic. When a cell/value assignment leads to a conflict, its
-score is incremented. The candidate selector ranks cells by
-`conflictScore / candidateCount`, so cells with high scores relative to their
-size are explored first. When all scores are zero (e.g., early in the solve),
-selection falls back to minimum remaining values (MRV).
+`ConflictScores` and `CandidateSelector` (in [candidate_selector.js](candidate_selector.js))
+combine several tightly coupled signals:
+
+- **Initial priorities**: seeded by `optimizer.js` (`Σ handler.priority(geometry)`
+  per cell, plus linked-cell boosts) before handler initialization. Because scores
+  are integer-decayed on conflict count, initial priority magnitudes affect both
+  starting rank and responsiveness to early conflict increments.
+- **Plain cell ranking**: maximizes
+  `(conflictScore * (linkedCellFixed ? 4 : 1) + preferredDigitBonus) / candidateCount`,
+  falling back to minimum remaining values (MRV) when all scores are zero. The
+  global preferred-digit bonus feeds both ordinary cell ranking and the cutoff
+  that gates custom placement branching (`CandidateFinderSet`).
+- **Conflict attribution & decay**: when a cell/value assignment leads to a
+  conflict, `ConflictScores.increment()` credits the first cell of the tried
+  guess or forced-singleton batch (`cellOrder[cellDepth]`) and its value, with
+  periodic right-shift decay.
+- **Retained `_cellOrder`**: in-place swaps during selection and singleton
+  sweeps persist across siblings and backtracks, acting as an implicit tie-breaker
+  and forced-batch ordering.
+- **Selection & counter invariants**: a final placement branch with one
+  remaining location (`count === 1`) can still have multiple remaining values on
+  its cell (distinct from a singleton domain). On an exhausted ordinary
+  uniqueness proof with no ignored or zero-option branches,
+  `guesses + 1 = conflicts + solutions` (guesses and conflicts are coupled by
+  the same binary-split accounting, not independent signals).
 
 ## Optimization
 

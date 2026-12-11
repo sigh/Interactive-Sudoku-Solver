@@ -198,6 +198,11 @@ add partial work to completed-set totals.
    simplification, account for added bookkeeping and branches as well as removed
    code. A clearer prototype is useful for testing a deduction; its runtime is
    not evidence that every implementation of the idea has the same cost.
+   Once an optimization works, do a simplification pass: prefer a single
+   unified helper (returning small tuples via a tiny static typed array if
+   needed) and direct L1-friendly scans over duplicated hot loops, extra
+   index maps, or special-case fast paths (small-N branches, manual
+   unrolling) unless each earns a clear, repeatable macro-benchmark win.
 6. *Validate answers and measure finalists.* Compare solution contents, not only
    counts; compare complete candidate sets for All possibilities. Use small
    exhaustive or randomized assignment checks when pruning logic warrants them.
@@ -211,9 +216,11 @@ add partial work to completed-set totals.
    and their evidence so they need not be rediscovered.
 
 **Timing discipline.** Run timed variants sequentially without competing
-benchmarks. Use fresh processes for revision comparisons; repeat close results
-in reversed order or interleave warmed variants to reduce order effects. State
-the warmup and statistic: `benchmark_puzzles --repeat` reports best `ms` plus
+benchmarks. When pulling unfamiliar external puzzles into a `--repeat` batch,
+screen single-run wall time and cap hits first so a single slow-per-backtrack
+outlier does not stall the sweep. Use fresh processes for revision comparisons;
+repeat close results in reversed order or interleave warmed variants to reduce
+order effects. State the warmup and statistic: `benchmark_puzzles --repeat` reports best `ms` plus
 median/max, and `bench_vs_ref` reports both best and median ratios. A sum of
 per-puzzle medians is not the median of whole-batch runs. Both currently time
 search after construction; measure initialization separately if changing tables
@@ -239,10 +246,37 @@ observed spread are inconclusive, even if printed with many decimal places.
 - **Strong in ablation, weak in production** → suspect the trigger/scheduling model
   (e.g. a singleton-triggered handler fires only when the engine schedules fixed
   cells, not on every candidate change).
+- **Large outlier regression ≠ automatic heuristic noise.** When a pruning or
+  representation change improves the aggregate but sharply regresses one
+  puzzle, inspect what changed on that puzzle before writing it off as
+  branching variance — it often exposes a dropped bound or a new heuristic
+  that fails to dominate the baseline on some shapes.
 - Be skeptical of lookup-table / caching / allocation wins until they show up in
   the macro benchmark.
 - Avoid special-casing specific constraint types or puzzles unless it's a robust,
   theory-backed optimization.
+
+**Investigation & search guardrails.** Lessons from extended search experiments:
+
+- **Check existing verdicts first.** Before re-testing search heuristics,
+  root probing, backjumping, or conflict learning, check prior verdicts and
+  git history so closed directions are not rediscovered without a genuinely
+  new mechanism.
+- **Don't chase single-trajectory forensics.** In chaotic DFS, tracing why one
+  tie-break or score increment changed one puzzle rarely yields an online rule.
+  Only trace a divergence when the answer directly changes an implementation or
+  safety decision.
+- **Stratify hard workloads and measure wall time early.** Exclude trivial
+  (<50 ms / 0-guess) puzzles from hard-search aggregates, report completions
+  under cap alongside warmed wall time, and never treat `constraintsProcessed`
+  (handler calls) as interchangeable with runtime.
+- **Cost-model gate before scaffolding.** Estimate per-step overhead before
+  building multi-experiment prototypes or frameworks. Never benchmark methods
+  rewritten with `Function.prototype.toString()`/`eval` or wrapped in `Proxy`.
+- **Keep threads and artifacts bounded.** Cap any hypothesis thread at 2–3
+  experiments before a stop/pivot checkpoint. Extend `tools/perf/` instead of
+  writing bespoke runners, and emit compact JSONL instead of hundreds of tiny
+  JSON files or pretty-printed stack dumps.
 
 **Experiment log.** Keep exact commands and per-puzzle results. Name the contents
 of a batch rather than referring only to its size. Summaries should show completed

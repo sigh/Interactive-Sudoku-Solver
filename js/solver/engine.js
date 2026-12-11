@@ -1340,6 +1340,9 @@ class PropagationQueue {
   }
 
   // Add handlers for ordinary updates to a cell.
+  // This is not a soundness requirement: omitting it is valid (and often
+  // intentional when it changes the branch shape in a way that regresses
+  // search).
   addForCell(cell) {
     this._enqueueIndexes(
       this._ordinaryHandlers[cell],
