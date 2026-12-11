@@ -135,8 +135,9 @@ export class And extends SudokuConstraintHandler {
   constructor(...handlers) {
     // Exclusion cells need special handlings since they can't be handled
     // directly by the engine.
-    for (const h of handlers) {
-      const exclusionCells = h.exclusionCells();
+    const numInitial = handlers.length;
+    for (let i = 0; i < numInitial; i++) {
+      const exclusionCells = handlers[i].exclusionCells();
       if (exclusionCells.length) {
         handlers.push(
           new AllDifferent(
@@ -4404,6 +4405,9 @@ class RecordingStateAllocator {
 }
 
 export class Or extends SudokuConstraintHandler {
+  static _FLAG_FINAL = 1 << 15;
+  static _nullPropagationQueue = new NullPropagationQueue();
+
   constructor(...handlers) {
     // Exclusion cells need special handlings since they can't be handled
     // directly by the engine.
@@ -4424,10 +4428,10 @@ export class Or extends SudokuConstraintHandler {
     this._resultGrid = null;
     this._handlers = handlers;
     this._initializations = [];
+    this._branchPersistedLanes = null;
     this._numSearchCells = 0;
     this._stateOffset = 0;
     this._numHandlerStates = 0;
-    this._nullPropagationQueue = new NullPropagationQueue();
   }
 
   _markAsInvalid(grid, handlerIndex) {
@@ -4438,12 +4442,10 @@ export class Or extends SudokuConstraintHandler {
     }
   }
 
-  static _FLAG_FINAL = 1 << 15;
-
   _setFinalHandler(state, offset) {
     // We've reached the final handler.
     // Mark the state as final.
-    state[offset] = this.constructor._FLAG_FINAL;
+    state[offset] = Or._FLAG_FINAL;
     // Find the final handler.
     const numHandlerStates = this._numHandlerStates;
     for (let i = 0; i < numHandlerStates; i++) {
@@ -4511,35 +4513,33 @@ export class Or extends SudokuConstraintHandler {
     this._numSearchCells = numSearchCells;
 
     // state = [finalHandlerIndex|numRemainingHandlers, ...handlerStates]
-    // For state[0] The 16th bit is a flag which determine if we are counting
+    // For state[0] the 16th bit is a flag which determines if we are counting
     // handlers or if we've reached the final handler.
     // The handlerStates show which handlers are still valid.
-    this._numHandlerStates = (this._handlers.length + 15) >> 4;
-    const state = new Array(1 + this._numHandlerStates).fill(0);
-    for (let i = 0; i < this._handlers.length; i++) {
+    this._numHandlerStates = (validHandlers.length + 15) >> 4;
+    const state = new Uint16Array(1 + this._numHandlerStates);
+    for (let i = 0; i < validHandlers.length; i++) {
       state[1 + (i >> 4)] |= 1 << (i & 15);
     }
-    if (this._handlers.length === 1) {
+    if (validHandlers.length === 1) {
       this._setFinalHandler(state, 0);
     } else {
-      state[0] = this._handlers.length;
+      state[0] = validHandlers.length;
     }
     // Branch eliminations are refutations, valid for the rest of the
     // subtree, so this state persists when nested inside another Or.
     this._stateOffset = stateAllocator.allocate(state, /* persistUnderOr= */ true);
 
-    // Watch the branches' initialization cells plus any cells the branch
-    // handlers added during their own initialize() (e.g. a nested Or over
-    // Givens has none at construction time; an unwatched Or is never enforced).
-    const watchedCells = initializationCells;
-    for (const cell of this.cells) {
-      watchedCells.add(cell);
+    // Watch the surviving branches' initialization cells and watched cells
+    // (dropping cells that belonged only to branches pruned above; e.g. a
+    // nested Or over Givens discovers its cells during initialize).
+    const liveCells = initializationCells;
+    for (const h of validHandlers) {
+      for (const cell of h.cells) liveCells.add(cell);
     }
-    for (const h of this._handlers) {
-      for (const cell of h.cells) watchedCells.add(cell);
-    }
-    if (watchedCells.size !== this.cells.length) {
-      this.cells = this.cells.constructor.from(watchedCells);
+    if (liveCells.size !== this.cells.length
+      || this.cells.some(c => !liveCells.has(c))) {
+      this.cells = new Uint16Array(liveCells);
     }
 
     return true;
@@ -4555,34 +4555,32 @@ export class Or extends SudokuConstraintHandler {
   }
 
   enforceConsistency(grid, pQueue) {
+    const handlers = this._handlers;
     // No live branches (all were eliminated during initialize). The state
     // word was never allocated, so bail before reading it.
-    if (this._handlers.length === 0) return false;
+    if (handlers.length === 0) return false;
 
     // Check if we only have one handler left, and if so, enforce it directly.
-    if ((grid[this._stateOffset] & this.constructor._FLAG_FINAL)) {
-      const handlerIndex = grid[this._stateOffset] & ~this.constructor._FLAG_FINAL;
+    const stateWord = grid[this._stateOffset];
+    if (stateWord & Or._FLAG_FINAL) {
+      const handlerIndex = stateWord & ~Or._FLAG_FINAL;
 
       // Initialization is needed because we might be in an Or handler which
       // means that it is not persistent.
       if (!this._assignInitializations(grid, handlerIndex)) return false;
 
-      return this._handlers[handlerIndex].enforceConsistency(
-        grid, pQueue);
+      return handlers[handlerIndex].enforceConsistency(grid, pQueue);
     }
 
     const numSearchCells = this._numSearchCells;
-
     const resultGrid = this._resultGrid;
     const scratchGrid = this._scratchGrid;
-    const nullPropagationQueue = this._nullPropagationQueue;
+    const nullPropagationQueue = Or._nullPropagationQueue;
     const branchPersistedLanes = this._branchPersistedLanes;
     let hasResult = false;
 
-    for (let i = 0; i < this._handlers.length; i++) {
+    for (let i = 0; i < handlers.length; i++) {
       if (this._isInvalid(grid, i)) continue;
-
-      const handler = this._handlers[i];
 
       // Initialize the scratch grid.
       scratchGrid.set(grid);
@@ -4591,7 +4589,7 @@ export class Or extends SudokuConstraintHandler {
         continue;
       }
       // Enforce consistency on the scratch grid.
-      if (!handler.enforceConsistency(scratchGrid, nullPropagationQueue)) {
+      if (!handlers[i].enforceConsistency(scratchGrid, nullPropagationQueue)) {
         this._markAsInvalid(grid, i);
         continue;
       }
@@ -4616,8 +4614,7 @@ export class Or extends SudokuConstraintHandler {
       }
     }
 
-    // Quickly check if there were no valid handlers.
-    if (!hasResult || resultGrid[0] === 0) return false;
+    if (!hasResult) return false;
 
     // Only copy the cells. The state has already been directly copied.
     grid.set(resultGrid);

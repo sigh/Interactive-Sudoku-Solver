@@ -277,4 +277,16 @@ await runTest('nested Or eliminations persist across calls', () => {
   assert.equal(inner._isInvalid(grid, 1), false);
 });
 
+await runTest('pruned branch cells are dropped from watched cells', () => {
+  const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
+  const handler = new Or(
+    new False([0, 1]),
+    new GivenCandidates([[2, 3]]));
+  const { result, grid } = initTypedHandler(context, handler);
+  assert.equal(result, true);
+  assert.deepEqual([...handler.cells], [2]);
+  assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
+  assert.equal(grid[2], valueMask(3));
+});
+
 logSuiteComplete('or.test.js');
