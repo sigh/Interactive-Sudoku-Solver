@@ -201,4 +201,35 @@ await runTest('failed init still rejects rather than throwing', () => {
   assert.equal(handler.enforceConsistency(context.grid, acc), false);
 });
 
+await runTest('offset: allValues=0 in initialize returns false rather than throwing', () => {
+  const geometry = CellGeometry.fromGridSize(1, 4, null, -1);
+  const context = new GridTestContext({ geometry });
+  context.grid[0] = 0;
+  context.grid[1] = 0;
+  const handler = new CountingCircles([0, 1]);
+  assert.equal(context.initializeHandler(handler, { cellExclusions: noExclusions(4) }), false);
+});
+
+await runTest('required group emptied by earlier group complement returns false', () => {
+  // 3 cells with valid combo {1, 2} (value 3 excluded), so value 2 requires
+  // both exclusion groups [0, 1] and [2]. Group 0's complement excludes cell 2,
+  // stripping 2 from singleton group 1 (whose complement is null).
+  const context = new GridTestContext({ gridSize: [4, 4], numValues: 4 });
+  const cellExclusions = createCellExclusions({ numCells: 16, allUnique: false });
+  cellExclusions.addMutualExclusion(0, 1);
+  cellExclusions.addMutualExclusion(0, 2);
+  cellExclusions.addMutualExclusion(1, 2);
+  const handler = new CountingCircles([0, 1, 2]);
+  assert.equal(context.initializeHandler(handler, { cellExclusions: noExclusions(16) }), true);
+  handler._exclusionGroups = [[0, 1], [2]];
+  handler._exclusionComplements = [cellExclusions.getListExclusions([0, 1]), null];
+  assert.ok(handler._exclusionComplements[0].includes(2));
+
+  const grid = context.grid;
+  grid[0] = valueMask(1, 2);
+  grid[1] = valueMask(1, 2);
+  grid[2] = valueMask(1, 2);
+  assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
+});
+
 logSuiteComplete('counting_circles.test.js');

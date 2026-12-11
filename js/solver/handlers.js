@@ -2923,7 +2923,9 @@ export class Indexing extends SudokuConstraintHandler {
 
 export class CountingCircles extends SudokuConstraintHandler {
   static _emptyCombinations = new Uint16Array(0);
-  static _exclusionGroupsSeen = new Uint16Array(GEOMETRY_MAX.numGridCells);
+  static _groupMasks = new Uint16Array(0);
+  static _fixedCounts = new Uint8Array(GEOMETRY_MAX.numValues);
+  static _scanResult = new Uint16Array(3);
 
   constructor(cells) {
     // Ensure that cells are sorted:
@@ -2954,16 +2956,18 @@ export class CountingCircles extends SudokuConstraintHandler {
 
     // A failed init leaves the handler in the set, so enforceConsistency still runs.
     // No combinations means no allowed values, which it already rejects.
-    this._combinations = this.constructor._emptyCombinations;
+    this._combinations = CountingCircles._emptyCombinations;
+    this._exclusionGroups = [];
 
     const allValues = HandlerUtil.cellsAllValues(initialGridCells, this.cells);
+    if (!allValues) return false;
     const numValues = LookupTables.maxValue(allValues);
 
     // With offset, external 0 can't appear (0 occurrences = conflict),
     // so valid external values are 1..(numValues+valueOffset), shifted up by
     // -valueOffset to get internal values.
     let combinations =
-      this.constructor._sumCombinations(numValues + valueOffset)[numCells];
+      CountingCircles._sumCombinations(numValues + valueOffset)[numCells];
     if (!combinations) return false;
     if (valueOffset) {
       combinations = combinations.map(c => c << (-valueOffset));
@@ -2986,8 +2990,8 @@ export class CountingCircles extends SudokuConstraintHandler {
     this._combinations = new Uint16Array(combinations);
 
     this._exclusionGroups = exclusionGroups;
-    if (CountingCircles._exclusionGroupsSeen.length < exclusionGroups.length) {
-      CountingCircles._exclusionGroupsSeen = new Uint16Array(exclusionGroups.length);
+    if (CountingCircles._groupMasks.length < exclusionGroups.length) {
+      CountingCircles._groupMasks = new Uint16Array(exclusionGroups.length);
     }
 
     // Complements to the exclusions groups.
@@ -2998,23 +3002,81 @@ export class CountingCircles extends SudokuConstraintHandler {
     return true;
   }
 
-  enforceConsistency(grid, pQueue) {
-    const cells = this.cells;
-    const numCells = cells.length;
-
-    // Find all the current values.
+  static _scanGroups(grid, groups) {
+    const groupMasks = this._groupMasks;
+    const fixedCounts = this._fixedCounts;
     let allValues = 0;
     let fixedValues = 0;
     let unfixedValues = 0;
-    for (let i = 0; i < numCells; i++) {
-      let v = grid[cells[i]];
-      allValues |= v;
-      if (!(v & (v - 1))) {
-        fixedValues |= v;
+    fixedCounts.fill(0);
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i];
+      let gMask = 0;
+      for (let k = 0; k < group.length; k++) {
+        const v = grid[group[k]];
+        gMask |= v;
+        if (!(v & (v - 1))) {
+          fixedValues |= v;
+          fixedCounts[31 - Math.clz32(v)]++;
+        } else {
+          unfixedValues |= v;
+        }
+      }
+      groupMasks[i] = gMask;
+      allValues |= gMask;
+    }
+    const scanResult = this._scanResult;
+    scanResult[0] = allValues;
+    scanResult[1] = fixedValues;
+    scanResult[2] = unfixedValues;
+    return scanResult;
+  }
+
+  _enforceExactGroups(grid, v) {
+    const groups = this._exclusionGroups;
+    const groupMasks = CountingCircles._groupMasks;
+    for (let i = 0; i < groups.length; i++) {
+      if (!(groupMasks[i] & v)) continue;
+      const group = groups[i];
+      let uniqueCell = -1;
+      let count = 0;
+      for (let k = 0; k < group.length; k++) {
+        const cell = group[k];
+        if (grid[cell] & v) {
+          if (++count > 1) break;
+          uniqueCell = cell;
+        }
+      }
+
+      if (count === 0) return false;
+      if (count === 1) {
+        // If it's unique, then we can fix the value.
+        grid[uniqueCell] = v;
       } else {
-        unfixedValues |= v;
+        // Otherwise remove it from complement groups.
+        const complement = this._exclusionComplements[i];
+        for (let k = 0; k < complement.length; k++) {
+          if (!(grid[complement[k]] &= ~v)) return false;
+        }
       }
     }
+    return true;
+  }
+
+  enforceConsistency(grid, pQueue) {
+    const cells = this.cells;
+    const numCells = cells.length;
+    const groups = this._exclusionGroups;
+    const groupsLen = groups.length;
+    const groupMasks = CountingCircles._groupMasks;
+    const fixedCounts = CountingCircles._fixedCounts;
+
+    // Find all current values, per-group masks, and per-value fixed counts
+    // in a single pass over the exclusion groups.
+    const scanResult = CountingCircles._scanGroups(grid, groups);
+    const allValues = scanResult[0];
+    const fixedValues = scanResult[1];
+    const unfixedValues = scanResult[2];
 
     // Find which combinations are valid.
     let requiredValues = allValues;
@@ -3035,96 +3097,50 @@ export class CountingCircles extends SudokuConstraintHandler {
     }
 
     // Restrict values to be valid if required.
+    let dirty = false;
     if (allowedValues !== allValues) {
       for (let i = 0; i < numCells; i++) {
         if (!(grid[cells[i]] &= allowedValues)) return false;
       }
+      dirty = true;
     }
 
     // Count each possible value and restrict cells.
     const valueOffset = this._valueOffset;
-    const groups = this._exclusionGroups;
-    const groupsLen = groups.length;
-    const groupsSeen = CountingCircles._exclusionGroupsSeen;
     // Iterate in reverse order as larger numbers are more constrained.
     while (allowedValues) {
-      let value = LookupTables.maxValue(allowedValues);
-      const v = LookupTables.fromValue(value);
-      value += valueOffset;
+      if (dirty) {
+        CountingCircles._scanGroups(grid, groups);
+        dirty = false;
+      }
+      const bitIndex = 31 - Math.clz32(allowedValues);
+      const v = 1 << bitIndex;
+      const value = bitIndex + 1 + valueOffset;
       allowedValues ^= v;
 
-      let totalCount = 0;
-      let fixedCount = 0;
-      let numExclusionGroups = 0;
-      for (let i = 0; i < groupsLen; i++) {
-        let count = 0;
-        const group = groups[i];
-        for (let k = 0; k < group.length; k++) {
-          const value = grid[group[k]];
-          if (value & v) {
-            fixedCount += value === v;
-            count++;
-          }
-        }
-        if (count) {
-          totalCount += count;
-          groupsSeen[numExclusionGroups++] = i;
-        }
-      }
-
-      if (fixedCount > value) {
+      if (fixedCounts[bitIndex] > value) {
         // There are too many fixed values.
         return false;
       }
+
+      let numExclusionGroups = 0;
+      for (let i = 0; i < groupsLen; i++) {
+        numExclusionGroups += (groupMasks[i] & v) !== 0;
+      }
+
       if (numExclusionGroups < value) {
         // If there are too few exclusion groups, then we can't have this value.
         // If the value is required, then this is a conflict.
-        if (v & requiredValues) {
-          return false;
-        } else {
-          for (let i = 0; i < numCells; i++) {
-            if (!(grid[cells[i]] &= ~v)) return false;
-          }
+        if (v & requiredValues) return false;
+        for (let i = 0; i < numCells; i++) {
+          if (!(grid[cells[i]] &= ~v)) return false;
         }
-      } else if (totalCount === value) {
-        // If we have the exact count and the value is required,
-        // then we can fix the values.
-        if (v & requiredValues & unfixedValues) {
-          for (let i = 0; i < numCells; i++) {
-            if (grid[cells[i]] & v) {
-              grid[cells[i]] = v;
-            }
-          }
-        }
+        dirty = true;
       } else if (numExclusionGroups === value && (v & requiredValues & unfixedValues)) {
-        // If there is an exact number of exclusion groups, then check if
-        // any have just a single cell and hence can be fixed.
-        for (let i = 0; i < numExclusionGroups; i++) {
-          const groupIndex = groupsSeen[i];
-          const group = groups[groupIndex];
-          let uniqueCell = -1;
-          for (let k = 0; k < group.length; k++) {
-            const cell = group[k];
-            if (grid[cell] & v) {
-              if (uniqueCell >= 0) {
-                uniqueCell = -1;
-                break;
-              }
-              uniqueCell = cell;
-            }
-          }
-
-          if (uniqueCell >= 0) {
-            // If it's unique, then we can fix the value.
-            grid[uniqueCell] = v;
-          } else {
-            // Otherwise remove it from complement groups.
-            const complement = this._exclusionComplements[groupIndex];
-            for (let k = 0; k < complement.length; k++) {
-              if (!(grid[complement[k]] &= ~v)) return false;
-            }
-          }
-        }
+        // If there is an exact number of exclusion groups, each active group
+        // must contain v (also covers totalCount === value).
+        if (!this._enforceExactGroups(grid, v)) return false;
+        dirty = true;
       }
     }
 
