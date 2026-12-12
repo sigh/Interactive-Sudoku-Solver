@@ -1272,7 +1272,6 @@ class PropagationQueue {
   // NOTE: This is intended to be created once, and reused.
   constructor(handlerSet) {
     this._allHandlers = handlerSet.getAll().slice();
-    this._auxHandlers = handlerSet.getAuxHandlerMap();
 
     const singletonMap = handlerSet.getSingletonHandlerMap();
     this._singletonHandlers = new Uint16Array(singletonMap.length);
@@ -1292,23 +1291,32 @@ class PropagationQueue {
     }
 
     // Filter out no-op handlers (e.g. JigsawPiece, True) and build separate
-    // maps for all ordinary handlers vs. essential-only handlers.
+    // maps for all ordinary handlers, essential-only handlers, and fixed-cell
+    // handlers (aux handlers prepended to ordinary handlers).
     const noopEnforce = HandlerModule.SudokuConstraintHandler.prototype.enforceConsistency;
     const rawOrdinaryHandlers = handlerSet.getOrdinaryHandlerMap();
+    const auxHandlers = handlerSet.getAuxHandlerMap();
     const allOrdinaryHandlers = [];
     const essentialOrdinaryHandlers = [];
+    const allFixedHandlers = [];
     for (let i = 0; i < rawOrdinaryHandlers.length; i++) {
       const list = rawOrdinaryHandlers[i].filter(
         index => this._allHandlers[index].enforceConsistency !== noopEnforce);
       allOrdinaryHandlers.push(list);
       essentialOrdinaryHandlers.push(
         list.filter(index => this._allHandlers[index].essential));
+      allFixedHandlers.push(
+        auxHandlers[i].length ? [...auxHandlers[i], ...list] : list);
     }
 
-    // We have two lookups for ordinary handlers, depending on whether we want
-    // to include non-essential handlers.
+    // We have two lookups for ordinary/fixed handlers, depending on whether we
+    // want to include non-essential handlers.
     this._ordinaryHandlersByEssential = [
       allOrdinaryHandlers,
+      essentialOrdinaryHandlers,
+    ];
+    this._fixedHandlersByEssential = [
+      allFixedHandlers,
       essentialOrdinaryHandlers,
     ];
 
@@ -1322,14 +1330,17 @@ class PropagationQueue {
     // it is being processed.
     this._activeHandlerIndex = -1;
 
-    this._setSkipNonEssentialFlag(false);
+    this._ordinaryHandlers = allOrdinaryHandlers;
+    this._fixedHandlers = allFixedHandlers;
   }
 
   // Reset and clear the queue.
   // If `skipNonEssential` is set then only essential handlers will be
   // enqueued. This is useful when only fixed values remain.
   reset(skipNonEssential) {
-    this._setSkipNonEssentialFlag(skipNonEssential);
+    const idx = skipNonEssential ? 1 : 0;
+    this._ordinaryHandlers = this._ordinaryHandlersByEssential[idx];
+    this._fixedHandlers = this._fixedHandlersByEssential[idx];
     this._clear();
     this._activeHandlerIndex = -1;
   }
@@ -1338,13 +1349,8 @@ class PropagationQueue {
   addForFixedCell(cell) {
     // Push exclusion handlers to the front of the queue.
     this._pushIndex(this._singletonHandlers[cell]);
-    // Enqueue aux handlers if we are not skipping non-essentials.
-    // Aux handlers are only added when we are fixing a cell.
-    if (!this._skipNonEssential) {
-      this._enqueueIndexes(this._auxHandlers[cell], -1);
-    }
-    // Add the ordinary handlers.
-    this._enqueueIndexes(this._ordinaryHandlers[cell], -1);
+    // Enqueue aux + ordinary handlers (or essential-only when skipping).
+    this._enqueueIndexes(this._fixedHandlers[cell], -1);
   }
 
   // Add handlers for ordinary updates to a cell.
@@ -1355,12 +1361,6 @@ class PropagationQueue {
     this._enqueueIndexes(
       this._ordinaryHandlers[cell],
       this._activeHandlerIndex);
-  }
-
-  _setSkipNonEssentialFlag(skipNonEssential) {
-    this._skipNonEssential = !!skipNonEssential;
-    this._ordinaryHandlers = this._ordinaryHandlersByEssential[
-      +this._skipNonEssential];
   }
 
   _clear() {
