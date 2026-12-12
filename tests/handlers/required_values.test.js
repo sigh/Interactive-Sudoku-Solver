@@ -357,4 +357,197 @@ await runTest('RequiredValues offset: enforceConsistency with repeated value and
   assert.equal(grid[1], valueMask0(1));
 });
 
+// ===========================================================================
+// Tests – Exact-count saturation (strict=true vs strict=false)
+// ===========================================================================
+
+await runTest('RequiredValues saturation: strict=true removes saturated repeated value from remaining cells', () => {
+  const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
+  const cells = [0, 1, 2, 3];
+  const handler = new RequiredValues(cells, [2, 2], /* strict */ true);
+  context.initializeHandler(handler, {
+    cellExclusions: createCellExclusions({ allUnique: false, numCells: 4 }),
+  });
+
+  const grid = context.grid;
+  grid[0] = valueMask(2);
+  grid[1] = valueMask(2);
+  grid[2] = valueMask(1, 2, 3);
+  grid[3] = valueMask(2, 4);
+
+  const ok = handler.enforceConsistency(grid, createAccumulator());
+  assert.equal(ok, true);
+  assert.equal(grid[0], valueMask(2));
+  assert.equal(grid[1], valueMask(2));
+  assert.equal(grid[2], valueMask(1, 3), 'should remove saturated 2 from cell 2');
+  assert.equal(grid[3], valueMask(4), 'should remove saturated 2 from cell 3');
+});
+
+await runTest('RequiredValues saturation: strict=false (ContainAtLeast) keeps extra occurrences allowed', () => {
+  const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
+  const cells = [0, 1, 2, 3];
+  const handler = new RequiredValues(cells, [2, 2], /* strict */ false);
+  context.initializeHandler(handler, {
+    cellExclusions: createCellExclusions({ allUnique: false, numCells: 4 }),
+  });
+
+  const grid = context.grid;
+  grid[0] = valueMask(2);
+  grid[1] = valueMask(2);
+  grid[2] = valueMask(1, 2, 3);
+  grid[3] = valueMask(2, 4);
+
+  const ok = handler.enforceConsistency(grid, createAccumulator());
+  assert.equal(ok, true);
+  assert.equal(grid[2], valueMask(1, 2, 3), 'strict=false must not remove 2');
+  assert.equal(grid[3], valueMask(2, 4), 'strict=false must not remove 2');
+});
+
+await runTest('RequiredValues saturation: multiple repeated values cascade and detect conflict', () => {
+  const context = new GridTestContext({ gridSize: [1, 5], numValues: 5 });
+  const cells = [0, 1, 2, 3, 4];
+  const handler = new RequiredValues(cells, [1, 1, 2, 2], /* strict */ true);
+  context.initializeHandler(handler, {
+    cellExclusions: createCellExclusions({ allUnique: false, numCells: 5 }),
+  });
+
+  // Cells 0,1 are fixed to 2 -> saturates 2 -> strips 2 from cells 2,3,4,
+  // fixing all three to 1 -> violates exact count 2 for value 1.
+  const grid = context.grid;
+  grid[0] = valueMask(2);
+  grid[1] = valueMask(2);
+  grid[2] = valueMask(1, 2);
+  grid[3] = valueMask(1, 2);
+  grid[4] = valueMask(1, 2);
+
+  const ok = handler.enforceConsistency(grid, createAccumulator());
+  assert.equal(ok, false, 'cascading saturation into three 1s must fail');
+});
+
+await runTest('RequiredValues saturation: strict=true removes saturated single value from remaining cells', () => {
+  const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
+  const cells = [0, 1, 2, 3];
+  const handler = new RequiredValues(cells, [2], /* strict */ true);
+  context.initializeHandler(handler, {
+    cellExclusions: createCellExclusions({ allUnique: false, numCells: 4 }),
+  });
+
+  const grid = context.grid;
+  grid[0] = valueMask(2);
+  grid[1] = valueMask(1, 2);
+  grid[2] = valueMask(1, 2, 3);
+  grid[3] = valueMask(1, 3);
+
+  const ok = handler.enforceConsistency(grid, createAccumulator());
+  assert.equal(ok, true);
+  assert.equal(grid[1], valueMask(1));
+  assert.equal(grid[2], valueMask(1, 3));
+  assert.equal(grid[3], valueMask(1, 3));
+});
+
+await runTest('RequiredValues saturation: single-value cascade detects duplicate single-value conflict', () => {
+  const context = new GridTestContext({ gridSize: [1, 3], numValues: 3 });
+  const cells = [0, 1, 2];
+  const handler = new RequiredValues(cells, [1, 2], /* strict */ true);
+  context.initializeHandler(handler, {
+    cellExclusions: createCellExclusions({ allUnique: false, numCells: 3 }),
+  });
+
+  // Fixing cell 0 to 1 strips 1 from cells 1 and 2, fixing both to 2 -> conflict.
+  const grid = context.grid;
+  grid[0] = valueMask(1);
+  grid[1] = valueMask(1, 2);
+  grid[2] = valueMask(1, 2);
+
+  const ok = handler.enforceConsistency(grid, createAccumulator());
+  assert.equal(ok, false, 'cascading single-value saturation must catch duplicate 2');
+});
+
+await runTest('RequiredValues saturation: offset -1 removes saturated value 0', () => {
+  const geometry = CellGeometry.fromGridSize(1, 4, null, -1);
+  const context = new GridTestContext({ geometry });
+  const cells = [0, 1, 2, 3];
+  const handler = new RequiredValues(cells, [0, 0], /* strict */ true);
+  context.initializeHandler(handler, {
+    cellExclusions: createCellExclusions({ allUnique: false, numCells: 4 }),
+  });
+
+  const grid = context.grid;
+  grid[0] = valueMask0(0);
+  grid[1] = valueMask0(0);
+  grid[2] = valueMask0(0, 1, 2);
+  grid[3] = valueMask0(0, 3);
+
+  const ok = handler.enforceConsistency(grid, createAccumulator());
+  assert.equal(ok, true);
+  assert.equal(grid[2], valueMask0(1, 2));
+  assert.equal(grid[3], valueMask0(3));
+});
+
+await runTest('RequiredValues saturation: exhaustive soundness over 4 cells x 3 values', () => {
+  const nonEmptyMasks = [1, 2, 3, 4, 5, 6, 7]; // subsets of {1, 2, 3}
+  const cases = [
+    { values: [1, 1], strict: true },
+    { values: [1, 1], strict: false },
+    { values: [1, 1, 2], strict: true },
+    { values: [1, 1, 2], strict: false },
+    { values: [1, 2], strict: true },
+    { values: [1, 2], strict: false },
+  ];
+
+  const satisfies = (assignment, values, strict) => {
+    const req = new Map();
+    for (const v of values) req.set(v, (req.get(v) || 0) + 1);
+    const got = new Map();
+    for (const v of assignment) got.set(v, (got.get(v) || 0) + 1);
+    for (const [v, c] of req) {
+      const actual = got.get(v) || 0;
+      if (strict ? actual !== c : actual < c) return false;
+    }
+    return true;
+  };
+
+  for (const { values, strict } of cases) {
+    const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
+    const handler = new RequiredValues([0, 1, 2, 3], values, strict);
+    context.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: 4 }),
+    });
+
+    for (const m0 of nonEmptyMasks) {
+      for (const m1 of nonEmptyMasks) {
+        for (const m2 of nonEmptyMasks) {
+          for (const m3 of nonEmptyMasks) {
+            const validBefore = [];
+            for (let a = 1; a <= 3; a++) if (m0 & (1 << (a - 1)))
+              for (let b = 1; b <= 3; b++) if (m1 & (1 << (b - 1)))
+                for (let c = 1; c <= 3; c++) if (m2 & (1 << (c - 1)))
+                  for (let d = 1; d <= 3; d++) if (m3 & (1 << (d - 1)))
+                    if (satisfies([a, b, c, d], values, strict)) {
+                      validBefore.push([a, b, c, d]);
+                    }
+
+            const grid = new Uint16Array([m0, m1, m2, m3]);
+            const ok = handler.enforceConsistency(grid, createAccumulator());
+            if (!ok) {
+              assert.equal(validBefore.length, 0,
+                `pruned valid assignment for values=${values} strict=${strict} masks=[${m0},${m1},${m2},${m3}]`);
+            } else {
+              for (const [a, b, c, d] of validBefore) {
+                assert.ok(
+                  (grid[0] & (1 << (a - 1))) &&
+                  (grid[1] & (1 << (b - 1))) &&
+                  (grid[2] & (1 << (c - 1))) &&
+                  (grid[3] & (1 << (d - 1))),
+                  `removed valid assignment [${a},${b},${c},${d}] for values=${values} strict=${strict} masks=[${m0},${m1},${m2},${m3}]`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
 logSuiteComplete('required_values.test.js');

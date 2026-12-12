@@ -2572,30 +2572,50 @@ export class RequiredValues extends SudokuConstraintHandler {
     return true;
   }
 
-  _enforceRepeatedValues(grid, pQueue) {
+  _enforceRepeatedValues(grid) {
     const repeatedValues = this._repeatedValues;
+    const repeatedMask = this._valueMask & ~this._singleValues;
     const cells = this.cells;
     const numCells = cells.length;
     const strict = this._strict;
 
-    for (let i = 0; i < repeatedValues.length; i += 2) {
-      const target = repeatedValues[i];
-      const targetCount = repeatedValues[i + 1];
+    let recheck = true;
+    while (recheck) {
+      recheck = false;
+      for (let i = 0; i < repeatedValues.length; i += 2) {
+        const target = repeatedValues[i];
+        const targetCount = repeatedValues[i + 1];
 
-      let count = 0;
-      let fixedCount = 0;
-      for (let j = 0; j < numCells; j++) {
-        const v = grid[cells[j]];
-        count += !!(v & target);
-        fixedCount += v === target;
-      }
-
-      if (count < targetCount) return false;
-      if (strict && fixedCount > targetCount) return false;
-      if (count === targetCount && fixedCount !== targetCount) {
+        let count = 0;
+        let fixedCount = 0;
         for (let j = 0; j < numCells; j++) {
-          if (grid[cells[j]] & target) {
-            grid[cells[j]] = target;
+          const v = grid[cells[j]];
+          count += !!(v & target);
+          fixedCount += v === target;
+        }
+
+        if (count < targetCount) return false;
+        if (strict) {
+          if (fixedCount > targetCount) return false;
+          if (fixedCount === targetCount && count > targetCount) {
+            for (let j = 0; j < numCells; j++) {
+              const cell = cells[j];
+              const v = grid[cell];
+              if (v !== target && (v & target)) {
+                const next = grid[cell] = v ^ target;
+                if (!(next & (next - 1)) && (next & repeatedMask)) {
+                  recheck = true;
+                }
+              }
+            }
+            continue;
+          }
+        }
+        if (count === targetCount && fixedCount !== targetCount) {
+          for (let j = 0; j < numCells; j++) {
+            if (grid[cells[j]] & target) {
+              grid[cells[j]] = target;
+            }
           }
         }
       }
@@ -2613,32 +2633,67 @@ export class RequiredValues extends SudokuConstraintHandler {
       // NOTE: This must happen before the valueMask & ~fixedValues
       // check as that can return true even if all repeated values aren't
       // satisfied.
-      if (!this._enforceRepeatedValues(grid, pQueue)) return false;
-    }
-
-    let allValues = 0;
-    let nonUniqueValues = 0;
-    let fixedValues = 0;
-    let numFixed = 0;
-    let fixedNonUniqueValues = 0;
-    for (let i = 0; i < numCells; i++) {
-      let v = grid[cells[i]];
-      if (!(v & (v - 1))) {
-        fixedNonUniqueValues |= fixedValues & v;
-        fixedValues |= v;
-        numFixed++;
-      }
-      nonUniqueValues |= allValues & v;
-      allValues |= v;
+      if (!this._enforceRepeatedValues(grid)) return false;
     }
 
     const valuesMask = this._valueMask;
-    if (valuesMask & ~allValues) return false;
-    if (this._strict && (fixedNonUniqueValues & this._singleValues)) return false;
+    const singleValues = this._singleValues;
+    const strict = this._strict;
+
+    let nonUniqueValues;
+    let fixedValues;
+    let numFixed;
+    while (true) {
+      let allValues = 0;
+      let fixedNonUniqueValues = 0;
+      nonUniqueValues = 0;
+      fixedValues = 0;
+      numFixed = 0;
+      for (let i = 0; i < numCells; i++) {
+        const v = grid[cells[i]];
+        if (!(v & (v - 1))) {
+          fixedNonUniqueValues |= fixedValues & v;
+          fixedValues |= v;
+          numFixed++;
+        }
+        nonUniqueValues |= allValues & v;
+        allValues |= v;
+      }
+
+      if (valuesMask & ~allValues) return false;
+      if (strict) {
+        if (fixedNonUniqueValues & singleValues) return false;
+        const saturatedSingles = singleValues & fixedValues & nonUniqueValues;
+        if (saturatedSingles) {
+          const invSat = ~saturatedSingles;
+          let createdTrackedFixed = false;
+          for (let i = 0; i < numCells; i++) {
+            const cell = cells[i];
+            const v = grid[cell];
+            if ((v & saturatedSingles) && (v & (v - 1))) {
+              const next = v & invSat;
+              if (!next) return false;
+              grid[cell] = next;
+              if (!(next & (next - 1)) && (next & valuesMask)) {
+                createdTrackedFixed = true;
+              }
+            }
+          }
+          if (createdTrackedFixed) {
+            if (hasRepeatedValues && !this._enforceRepeatedValues(grid)) {
+              return false;
+            }
+            continue;
+          }
+        }
+      }
+      break;
+    }
+
     if (!(valuesMask & ~fixedValues)) return true;
 
     // Only check for hidden singles when we don't have a repeated value.
-    const hiddenSingles = this._singleValues & ~nonUniqueValues & ~fixedValues;
+    const hiddenSingles = singleValues & ~nonUniqueValues & ~fixedValues;
     if (hiddenSingles) {
       if (!HandlerUtil.exposeHiddenSingles(grid, cells, hiddenSingles)) {
         return false;
