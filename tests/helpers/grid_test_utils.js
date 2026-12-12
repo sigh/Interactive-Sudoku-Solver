@@ -10,7 +10,7 @@ if (typeof g.VERSION_PARAM === 'undefined') {
 
 const { LookupTables } = await import('../../js/solver/lookup_tables.js');
 const { CellGeometry } = await import('../../js/cell_geometry.js');
-const { CellExclusions } = await import('../../js/solver/engine.js');
+const { CellExclusions, ScratchPool } = await import('../../js/solver/engine.js');
 const { Or, True, False, SudokuConstraintHandler } =
   await import('../../js/solver/handlers.js');
 
@@ -289,7 +289,7 @@ export const initTypedHandler = (
     ?? createCellExclusions({ numCells: geometry.numGridCells });
   const result = handler.initialize(
     grid, resolvedExclusions, geometry, stateAllocator);
-  if (result) handler.postInitialize(grid);
+  if (result) handler.postInitialize(grid, new ScratchPool());
   context._grid = grid;
   return { result, grid, allocations, numSearchCells, stateEnd: next };
 };

@@ -460,8 +460,9 @@ class InternalSolver {
 
     this._initialGridState = stateAllocator.makeGridState();
 
+    const scratchPool = new ScratchPool();
     for (const handler of handlerSet) {
-      handler.postInitialize(this._initialGridState);
+      handler.postInitialize(this._initialGridState, scratchPool);
     }
 
     return handlerSet;
@@ -1630,6 +1631,28 @@ class GridStateAllocator {
     gridState.set(gridCells);
     gridState.set(this._extraState, gridCells.length);
     return gridState;
+  }
+}
+
+// Per-solver pool of nesting-scoped scratch storage shared across handlers
+// during postInitialize(). Composite handlers that invoke children while
+// holding scratch pass scratchPool.nested() to their children.
+export class ScratchPool {
+  constructor(levels = [], depth = 0) {
+    this._levels = levels;
+    this._depth = depth;
+  }
+
+  get(key) {
+    return this._levels[this._depth]?.get(key);
+  }
+
+  set(key, value) {
+    (this._levels[this._depth] ??= new Map()).set(key, value);
+  }
+
+  nested() {
+    return new ScratchPool(this._levels, this._depth + 1);
   }
 }
 

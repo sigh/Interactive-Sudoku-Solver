@@ -264,6 +264,94 @@ await runTest('released Given inputs preserve root and branch restrictions acros
   assert.equal(SudokuBuilder.build(constraint).countSolutions(), expected.size);
 });
 
+await runTest('composite scratch is shared by nesting depth and isolated between solvers', () => {
+  const makeConstraint = () => new SudokuConstraint.Container([
+    new SudokuConstraint.Shape('4x4'),
+    new SudokuConstraint.Or([
+      new SudokuConstraint.And([
+        new SudokuConstraint.Or([
+          new SudokuConstraint.Given('R1C1', 1),
+          new SudokuConstraint.Given('R1C1', 2),
+        ]),
+        new SudokuConstraint.Given('R1C2', 3, 4),
+        new SudokuConstraint.Cage(5, 'R1C2', 'R2C4'),
+      ]),
+      new SudokuConstraint.And([
+        new SudokuConstraint.Given('R1C1', 3),
+        new SudokuConstraint.Given('R1C2', 1, 2),
+      ]),
+    ]),
+    new SudokuConstraint.Or([
+      new SudokuConstraint.Given('R2C1', 1, 2),
+      new SudokuConstraint.Given('R2C1', 3),
+    ]),
+  ]);
+  const first = SudokuBuilder.build(makeConstraint());
+  const second = SudokuBuilder.build(makeConstraint());
+  const roots = first._internalSolver._handlerSet.getAll().filter(h => h instanceof Or);
+  assert.equal(roots.length, 2);
+  const outer = roots.find(h => h._handlers.some(branch => branch instanceof And));
+  const nested = outer._handlers.flatMap(h => h._handlers ?? []).find(h => h instanceof Or);
+  const sibling = roots.find(h => h !== outer);
+  assert.ok(nested);
+  assert.equal(outer._scratchGrid, sibling._scratchGrid);
+  assert.equal(outer._resultGrid, sibling._resultGrid);
+  assert.notEqual(outer._scratchGrid, nested._scratchGrid);
+  assert.notEqual(outer._resultGrid, nested._resultGrid);
+  for (const h of second._internalSolver._handlerSet.getAll().filter(h => h instanceof Or)) {
+    assert.notEqual(h._scratchGrid, outer._scratchGrid);
+    assert.notEqual(h._scratchGrid, nested._scratchGrid);
+  }
+  const count = first.countSolutions();
+  assert.ok(count > 0);
+  assert.equal(second.countSolutions(), count);
+  assert.ok(first.nthSolution(0));
+  assert.ok(second.nthSolution(0));
+  assert.equal(first.countSolutions(), count);
+});
+
+await runTest('0- and 1-branch Or handlers skip scratch allocation without affecting siblings', () => {
+  const solver = SudokuBuilder.build(new SudokuConstraint.Container([
+    new SudokuConstraint.Shape('4x4'),
+    // 0 surviving branches (failed Or).
+    new SudokuConstraint.Or([
+      new SudokuConstraint.And([
+        new SudokuConstraint.Or([]),
+        new SudokuConstraint.Given('R1C1', 1),
+      ]),
+      new SudokuConstraint.And([
+        new SudokuConstraint.Or([]),
+        new SudokuConstraint.Given('R1C2', 2),
+      ]),
+    ]),
+    // 1 surviving branch wrapping a 2-branch Or (must not consume a depth level).
+    new SudokuConstraint.Or([
+      new SudokuConstraint.Or([]),
+      new SudokuConstraint.Or([
+        new SudokuConstraint.Given('R3C1', 1),
+        new SudokuConstraint.Given('R3C1', 2),
+      ]),
+    ]),
+    // 2 surviving branches at depth 0.
+    new SudokuConstraint.Or([
+      new SudokuConstraint.Given('R4C1', 1),
+      new SudokuConstraint.Given('R4C1', 2),
+    ]),
+  ]));
+  const roots = solver._internalSolver._handlerSet.getAll().filter(h => h instanceof Or);
+  const failed = roots.find(h => h._handlers.length === 0);
+  const single = roots.find(h => h._handlers.length === 1);
+  const live = roots.find(h => h._handlers.length === 2);
+  assert.ok(failed && single && live);
+  assert.equal(failed._scratchGrid, null);
+  assert.equal(single._scratchGrid, null);
+  const innerOfSingle = single._handlers[0];
+  assert.ok(innerOfSingle instanceof Or);
+  assert.equal(innerOfSingle._scratchGrid, live._scratchGrid);
+  assert.equal(live._resultGrid.length, 16);
+  assert.equal(solver.countSolutions(), 0);
+});
+
 for (const type of ['Cage', 'RellikCage']) {
   await runTest(`${type} across houses inside Or preserves exactly the valid solutions`, () => {
     const base = () => new SudokuConstraint.Shape('4x4');

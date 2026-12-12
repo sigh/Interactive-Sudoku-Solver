@@ -6,6 +6,7 @@ import { GridTestContext, createAccumulator, createCellExclusions, createStateAl
 ensureGlobalEnvironment();
 
 const { And, Or, True, False, AllDifferent, Rellik } = await import('../../js/solver/handlers.js');
+const { ScratchPool } = await import('../../js/solver/engine.js');
 
 const { Sum } = await import('../../js/solver/sum_handler.js');
 
@@ -96,7 +97,7 @@ await runTest('cage exclusions do not leak into an alternative Or branch', () =>
   assert.equal(context.initializeHandler(handler, {
     cellExclusions: exclusions, state: createStateAllocator(context.grid, 4),
   }), true);
-  handler.postInitialize(context.grid);
+  handler.postInitialize(context.grid, new ScratchPool());
   assert.ok(cageSum._flags & Sum._FLAG_CAGE);
   assert.equal(otherSum._flags & Sum._FLAG_CAGE, 0);
   context.grid[0] = context.grid[1] = valueMask(2);

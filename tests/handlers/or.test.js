@@ -6,6 +6,7 @@ import { GridTestContext, createAccumulator, valueMask, initTypedHandler, create
 ensureGlobalEnvironment();
 
 const { Or, And, True, False, GivenCandidates, SameValues } = await import('../../js/solver/handlers.js');
+const { ScratchPool } = await import('../../js/solver/engine.js');
 const { LookupTables } = await import('../../js/solver/lookup_tables.js');
 
 // Or requires a typed, state-extended grid and postInitialize; initTypedHandler
@@ -27,7 +28,7 @@ await runTest('all handlers fail leaves enforceConsistency safe', () => {
 
   // The engine keeps a failed handler (it only invalidates the grid) and
   // still runs postInitialize and the initial propagation pass on it.
-  handler.postInitialize(context._grid);
+  handler.postInitialize(context._grid, new ScratchPool());
   assert.equal(
     handler.enforceConsistency(context._grid, createAccumulator()), false);
 });
@@ -74,6 +75,51 @@ await runTest('branch union is independent of earlier calls after restoration', 
   restored[0] = valueMask(2);
   assert.equal(handler.enforceConsistency(restored, createAccumulator()), true);
   assert.equal(restored[0], valueMask(2));
+});
+
+await runTest('early return requires >=2 surviving branches covering input and persists nested state', () => {
+  const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
+  const inner = new Or(
+    new GivenCandidates(new Map([[0, [1]]])),
+    new GivenCandidates(new Map([[0, [2]]])));
+  let lastBranchCalls = 0;
+  class ObservedBranch extends True {
+    constructor() { super([0]); }
+    enforceConsistency(grid) {
+      lastBranchCalls++;
+      return (grid[0] & valueMask(3)) === 0;
+    }
+  }
+  const outer = new Or(new True(), inner, new ObservedBranch());
+  assert.equal(initOrHandler(context, outer), true);
+  const initial = context._grid.slice();
+
+  // After only 1 surviving branch covers input, later branches still run so
+  // dead branches are eliminated.
+  const dead = initial.slice();
+  dead[0] = valueMask(4);
+  assert.equal(outer.enforceConsistency(dead, createAccumulator()), true);
+  assert.equal(outer._isInvalid(dead, 1), true);
+  assert.equal(lastBranchCalls, 1);
+  assert.equal(dead[0], valueMask(4));
+
+  // If all remaining branches fail, _FLAG_FINAL still triggers.
+  const singleSurvivor = initial.slice();
+  singleSurvivor[0] = valueMask(3);
+  assert.equal(outer.enforceConsistency(singleSurvivor, createAccumulator()), true);
+  assert.ok(singleSurvivor[outer._stateOffset] & Or._FLAG_FINAL);
+  assert.equal(lastBranchCalls, 2);
+  assert.equal(singleSurvivor[0], valueMask(3));
+
+  // Once >=2 surviving branches cover input, nested persisted state is written
+  // back and remaining branches are skipped.
+  const restored = initial.slice();
+  restored[0] = valueMask(1);
+  assert.equal(outer.enforceConsistency(restored, createAccumulator()), true);
+  assert.equal(outer._isInvalid(restored, 1), false);
+  assert.ok(restored[inner._stateOffset] & Or._FLAG_FINAL);
+  assert.equal(lastBranchCalls, 2);
+  assert.equal(restored[0], valueMask(1));
 });
 
 await runTest('init prunes infeasible handlers', () => {

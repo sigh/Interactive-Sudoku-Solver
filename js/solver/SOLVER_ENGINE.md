@@ -144,8 +144,11 @@ this interface:
   `GivenCandidates`, `BoxInfo`).
 - **`exclusionCells()`** — cells that must have distinct values. Used to build
   `CellExclusions` and by the optimizer.
-- **`postInitialize(readonlyGridState)`** — optional hook after all handlers
-  initialize. Do not write to `readonlyGridState`.
+- **`postInitialize(readonlyGridState, scratchPool)`** — optional hook after all
+  handlers initialize. Do not write to `readonlyGridState`. `scratchPool`
+  provides nesting-scoped scratch storage shared within one solver; composites
+  that invoke children while holding scratch pass `scratchPool.nested()` to
+  them.
 - **`candidateFinders(grid, geometry)`** — optional hook for handlers that can
   nominate branch choices that are better than a single cell/value guess.
 - **`idStr`** — stable identity used by `HandlerSet` to deduplicate handlers.
@@ -186,6 +189,15 @@ remain valid for the rest of the search subtree, as an `Or`'s own
 eliminated-branch words do. Bits are never persisted.
 
 ### Composite safety (`Or` / `And` nesting)
+
+`Or` acquires its temporary scratch/result buffers from the per-solver
+`scratchPool` passed to `postInitialize`, shared by nesting depth within one
+solver (0- and 1-branch `Or`s never enter the speculative path and do not
+allocate scratch). Children receive `scratchPool.nested()`, so ancestors and
+descendants use distinct levels while siblings finish before another uses the
+same buffers. Every speculative call resets scratch from its input and seeds the
+result from its first successful branch, so buffer contents never persist
+between calls. Grid state and handler memos remain private.
 
 `Or` speculatively enforces each branch on a scratch copy of the grid and
 unions the surviving branches' cell lanes back. While more than one branch

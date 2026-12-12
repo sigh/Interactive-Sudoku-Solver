@@ -63,7 +63,8 @@ export class SudokuConstraintHandler {
   // and includes the full state.
   // readonlyGridState must not be written to! This will lead to incorrect
   // results if the handler is used from within an Or constraint.
-  postInitialize(readonlyGridState) { }
+  // scratchPool provides nesting-scoped scratch storage shared within one solver.
+  postInitialize(readonlyGridState, scratchPool) { }
 
   priority(geometry) {
     // By default, constraints which constrain more cells have higher priority.
@@ -190,9 +191,9 @@ export class And extends SudokuConstraintHandler {
     return true;
   }
 
-  postInitialize(readonlyGridState) {
+  postInitialize(readonlyGridState, scratchPool) {
     for (const h of this._handlers) {
-      h.postInitialize(readonlyGridState);
+      h.postInitialize(readonlyGridState, scratchPool);
     }
   }
 
@@ -4553,13 +4554,29 @@ export class Or extends SudokuConstraintHandler {
     return true;
   }
 
-  postInitialize(readonlyGridState) {
-    for (const h of this._handlers) {
-      h.postInitialize(readonlyGridState);
+  postInitialize(readonlyGridState, scratchPool) {
+    let childPool = scratchPool;
+    // 0- and 1-branch Or handlers never enter the speculative scratch path.
+    if (this._handlers.length > 1) {
+      let buffers = scratchPool.get(Or);
+      if (!buffers) {
+        const ArrayType = readonlyGridState.constructor;
+        const grid = new ArrayType(readonlyGridState.length);
+        buffers = {
+          grid,
+          cells: grid.subarray(0, this._numSearchCells),
+          result: new ArrayType(this._numSearchCells),
+        };
+        scratchPool.set(Or, buffers);
+      }
+      this._scratchGrid = buffers.grid;
+      this._scratchCells = buffers.cells;
+      this._resultGrid = buffers.result;
+      childPool = scratchPool.nested();
     }
-    this._scratchGrid = readonlyGridState.slice();
-    this._resultGrid = readonlyGridState.slice(0, this._numSearchCells);
-    this._scratchCells = this._scratchGrid.subarray(0, this._numSearchCells);
+    for (const h of this._handlers) {
+      h.postInitialize(readonlyGridState, childPool);
+    }
   }
 
   enforceConsistency(grid, pQueue) {
@@ -4586,6 +4603,7 @@ export class Or extends SudokuConstraintHandler {
     const nullPropagationQueue = Or._nullPropagationQueue;
     const branchPersistedLanes = this._branchPersistedLanes;
     let hasResult = false;
+    let unionStart = 0;
 
     for (let i = 0; i < handlers.length; i++) {
       if (this._isInvalid(grid, i)) continue;
@@ -4602,14 +4620,6 @@ export class Or extends SudokuConstraintHandler {
         continue;
       }
 
-      if (!hasResult) {
-        resultGrid.set(this._scratchCells);
-        hasResult = true;
-      } else {
-        for (let j = 0; j < numSearchCells; j++) {
-          resultGrid[j] |= scratchGrid[j];
-        }
-      }
       // Write back only lanes the branch allocated with `persistUnderOr`
       // (nested Or live-branch words). Other handler state stays in the
       // scratch: it holds conclusions drawn from pruning that the union
@@ -4620,12 +4630,31 @@ export class Or extends SudokuConstraintHandler {
       for (let k = 0; k < lanes.length; k++) {
         grid[lanes[k]] = scratchGrid[lanes[k]];
       }
+
+      if (!hasResult) {
+        resultGrid.set(this._scratchCells);
+        hasResult = true;
+      } else {
+        // A prefix already equal to the input cannot gain more candidates.
+        while (unionStart < numSearchCells
+          && resultGrid[unionStart] === grid[unionStart]) unionStart++;
+        for (let j = unionStart; j < numSearchCells; j++) {
+          resultGrid[j] |= scratchGrid[j];
+        }
+        // Once >=2 surviving branches already cover every input candidate, no
+        // later branch can narrow cells or trigger _FLAG_FINAL on this call.
+        if (i + 1 < handlers.length) {
+          while (unionStart < numSearchCells
+            && resultGrid[unionStart] === grid[unionStart]) unionStart++;
+          if (unionStart === numSearchCells) return true;
+        }
+      }
     }
 
     if (!hasResult) return false;
 
     // Only copy the cells. The state has already been directly copied.
-    grid.set(resultGrid);
+    if (unionStart < numSearchCells) grid.set(resultGrid);
     return true;
   }
 }
