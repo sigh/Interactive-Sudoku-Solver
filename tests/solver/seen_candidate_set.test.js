@@ -95,6 +95,16 @@ await runTest('SeenCandidateSet reset clears counts and candidates', () => {
   assert.equal(seenCandidateSet.getCandidateCounts()[0], 0);
 });
 
+await runTest('SeenCandidateSet reset clears enabledInSolver even when no solution was added', () => {
+  const context = makeContext(4, 4);
+  const { numGridCells: numCells, numValues } = context.geometry;
+  const seenCandidateSet = new SeenCandidateSet(numCells, numValues);
+
+  seenCandidateSet.enabledInSolver = true;
+  seenCandidateSet.reset();
+  assert.equal(seenCandidateSet.enabledInSolver, false);
+});
+
 await runTest('SeenCandidateSet resetWithThreshold sets candidateSupportThreshold', () => {
   const context = makeContext(4, 4);
   const { numGridCells: numCells, numValues } = context.geometry;

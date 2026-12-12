@@ -46,10 +46,10 @@ export class SeenCandidateSet {
   }
 
   reset() {
+    this.enabledInSolver = false;
     if (!this._dirty) return;
 
     this._dirty = false;
-    this.enabledInSolver = false;
     this.candidates.fill(0);
     this._totalCandidateCounts.fill(0);
     this._lastInterestingCell = 0;
@@ -98,7 +98,7 @@ export class SeenCandidateSet {
       if (grid[cell] & ~candidates[cell]) return true;
     }
 
-    // We need to check all cells because we maybe validating a cell above
+    // We need to check all cells because we may be validating a cell above
     // us, or finding a value for a cell below us.
     const numCells = candidates.length;
     for (let cell = 0; cell < numCells; cell++) {
@@ -247,9 +247,7 @@ export class CandidateSelector {
 
     const result = CandidateSelector._selectNextCandidateResult;
     if (nextCellDepth === 0) {
-      result.nextDepth = 0;
-      result.value = 0;
-      result.count = 0;
+      result.nextDepth = result.value = result.count = 0;
       return result;
     }
 
@@ -290,7 +288,7 @@ export class CandidateSelector {
         grid: gridState.slice(0, this._numSearchCells),
         cellOrder: cellOrder.slice(),
         conflictScores: this._conflictScores.scores.slice(),
-        maxValueInfo: this._conflictScores.getMaxValueScore(),
+        maxValueInfo: { ...this._conflictScores.getMaxValueScore() },
         linkedCells: this._linkedCells,
       }),
     };
@@ -301,7 +299,7 @@ export class CandidateSelector {
       descriptor.placementCells = [cell, ...[...state.cells].reverse()];
     }
     const override = this._decisionHook(descriptor);
-    if (override !== null && allowOverride) {
+    if (override != null && allowOverride) {
       const newOffset = cellOrder.indexOf(override.cell, cellDepth);
       const mask = gridState[override.cell];
       if (newOffset === -1 || !mask || !(mask & (mask - 1)) ||
@@ -397,6 +395,7 @@ export class CandidateSelector {
           result.count = count;
           return result;
         }
+        this._candidateSelectionFlags[cellDepth] = 0;
       }
     }
 
@@ -462,7 +461,7 @@ export class CandidateSelector {
         value = state.value;
 
         cellOffset = cellOrder.indexOf(state.cells.pop(), cellDepth);
-        this._candidateSelectionFlags[cellDepth] = 1
+        this._candidateSelectionFlags[cellDepth] = 1;
       }
     }
 
@@ -490,7 +489,7 @@ export class CandidateSelector {
       this._conflictScores.getMaxValueScore();
     const maxValueScoreScaled = maxValueScore * 0.2;
 
-    // Find the cell with the minimum score.
+    // Find the cell with the maximum score.
     let maxScore = -1;
     let bestOffset = 0;
     let totalCandidateCount = cellDepth;
@@ -552,7 +551,7 @@ export class CandidateSelector {
     return result;
   }
 
-  // Find the cell index with the minimum score. Return the index into cellOrder.
+  // Find the cell index with the minimum candidate count. Return the index into cellOrder.
   _minCountCellIndex(gridState, cellOrder, cellDepth) {
     let minCount = 1 << 16;
     let bestOffset = 0;
@@ -568,10 +567,10 @@ export class CandidateSelector {
   }
 
   _adjustForStepState(stepState, gridState, cellOrder, cellDepth, cellOffset, value) {
-    const guide = stepState.stepGuides.get(stepState.step) || {};
+    const guide = stepState.stepGuides.get(stepState.step);
     let adjusted = false;
 
-    if (guide.depth !== cellDepth) {
+    if (!guide || guide.depth !== cellDepth) {
       return [cellOffset, value, adjusted];
     }
 
@@ -584,17 +583,15 @@ export class CandidateSelector {
       }
     }
 
-    const cellValues = gridState[cellOrder[cellOffset]];
-
     if (Number.isInteger(guide.value)) {
       // Use the value from the guide.
       value = LookupTables.fromValue(guide.value);
       adjusted = true;
-    } else if (Number.isInteger(guide.cell)) {
-      // Or if we had a guide cell then choose a value which is valid for that
-      // cell.
+    } else if (adjusted) {
+      // Or if we switched to a guide cell then choose a value which is valid
+      // for that cell.
+      const cellValues = gridState[cellOrder[cellOffset]];
       value = cellValues & -cellValues;
-      adjusted = true;
     }
 
     return [cellOffset, value, adjusted];
@@ -699,7 +696,7 @@ class CandidateFinderSet {
   clearMarks() {
     this._marked.fill(0);
   }
-};
+}
 
 class CandidateFinderBase {
   constructor(cells) {
@@ -709,7 +706,7 @@ class CandidateFinderBase {
   maybeFindCandidate(grid, conflictScores, result) {
     return false;
   }
-};
+}
 
 export class CandidateFinders {
   static filterCellsByValue(cells, grid, valueMask) {
@@ -744,13 +741,14 @@ CandidateFinders.RequiredValue = class RequiredValue extends CandidateFinderBase
     let count = 0;
     let maxCS = 0;
     for (let i = 0; i < numCells; i++) {
-      if (grid[cells[i]] & value) {
+      const cell = cells[i];
+      if (grid[cell] & value) {
         count++;
-        const conflictScore = conflictScores[cells[i]];
+        const conflictScore = conflictScores[cell];
         if (conflictScore > maxCS) maxCS = conflictScore;
       }
     }
-    // If count is 1, this is value is already resolved.
+    // If count is 1, this value is already resolved.
     // Don't bother limiting the maximum count, as the score will
     // naturally be lower in that case.
     if (count < 2) return false;
@@ -761,12 +759,13 @@ CandidateFinders.RequiredValue = class RequiredValue extends CandidateFinderBase
     if (score < result.score) return false;
 
     result.score = score;
-    result.value = value
+    result.value = value;
     const resultCells = result.cells;
     resultCells.length = 0;
     for (let i = 0; i < numCells; i++) {
-      if (grid[cells[i]] & value) {
-        resultCells.push(cells[i]);
+      const cell = cells[i];
+      if (grid[cell] & value) {
+        resultCells.push(cell);
       }
     }
     return true;
@@ -774,10 +773,6 @@ CandidateFinders.RequiredValue = class RequiredValue extends CandidateFinderBase
 };
 
 CandidateFinders.House = class House extends CandidateFinderBase {
-  constructor(cells) {
-    super(cells);
-  }
-
   _scoreValue(grid, v, conflictScores, result) {
     const cells = this.cells;
     const numCells = cells.length;
@@ -859,9 +854,7 @@ export class SamplingCandidateSelector extends CandidateSelector {
   selectNextCandidate(cellDepth, gridState, stepState, isNewNode) {
     const result = CandidateSelector._selectNextCandidateResult;
     if (!isNewNode) {
-      result.nextDepth = 0;
-      result.value = 0;
-      result.count = 0;
+      result.nextDepth = result.value = result.count = 0;
       return result;
     }
 
@@ -870,9 +863,7 @@ export class SamplingCandidateSelector extends CandidateSelector {
       this.hasTail = true;
       this.tailState ??= new Uint16Array(gridState.length);
       this.tailState.set(gridState);
-      result.nextDepth = 0;
-      result.value = 0;
-      result.count = 0;
+      result.nextDepth = result.value = result.count = 0;
       return result;
     }
 
@@ -904,7 +895,7 @@ class RandomOptionSelector {
   }
 }
 
-// ConflictScores counts the the number of times a cell is responsible
+// ConflictScores counts the number of times a cell is responsible
 // for finding a conflict and causing a backtrack. It is exponentially
 // decayed so that the information reflects the most recent search areas.
 // Cells with a high count are the best candidates for searching as we
@@ -912,14 +903,13 @@ class RandomOptionSelector {
 // learn the critical areas of the grid where it is more valuable to search
 // first.
 export class ConflictScores {
-  DECAY_FREQUENCY = 1 << 14;
+  static DECAY_FREQUENCY = 1 << 14;
 
   constructor(initialScores, numValues) {
     this.scores = initialScores.slice();
     this._valueScores = new Uint32Array(numValues);
 
-    this._numValues = numValues;
-    this._decayCountdown = this.DECAY_FREQUENCY;
+    this._decayCountdown = ConflictScores.DECAY_FREQUENCY;
 
     // Reused result for getMaxValueScore() to avoid a per-node allocation.
     // Its value only changes when _valueScores changes (i.e. in increment() and
@@ -932,7 +922,7 @@ export class ConflictScores {
   increment(cell, valueMask) {
     this.scores[cell]++;
 
-    this._valueScores[(LookupTables.toIndex(valueMask))]++;
+    this._valueScores[LookupTables.toIndex(valueMask)]++;
     this._maxValueScore.score = -1;
 
     if (--this._decayCountdown === 0) {
@@ -958,7 +948,7 @@ export class ConflictScores {
       valueScores[i] >>= 2;
     }
 
-    this._decayCountdown = this.DECAY_FREQUENCY;
+    this._decayCountdown = ConflictScores.DECAY_FREQUENCY;
   }
 
   // Returns a reused { value, score } object (do not retain across calls):
@@ -984,8 +974,8 @@ export class ConflictScores {
 
     const result = this._maxValueScore;
     // Only return a value if there is a sufficient spread (max > 1.5 * min),
-    // and the max is significant compared to the number of cells.
-    if (max < this._numValues || (max << 1) <= min * 3) {
+    // and the max is significant compared to the number of values.
+    if (max < valueScores.length || (max << 1) <= min * 3) {
       result.value = 0;
       result.score = 0;
     } else {

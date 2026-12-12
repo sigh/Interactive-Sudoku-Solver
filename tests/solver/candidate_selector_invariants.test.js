@@ -167,13 +167,15 @@ await runTest('CandidateSelector consumes custom candidate state across backtrac
     assert.equal(selector.getCellAtDepth(0), 2);
   }
 
-  // After exhaustion: should fall back to default selection (count=domain size).
+  // After exhaustion: should fall back to default selection (count=domain size)
+  // and clear the custom-candidate flag.
   {
     const [nextDepth, value, count] = select(selector, 0, gridState, null, false);
     assert.equal(nextDepth, 1);
     assert.equal(count, 4);
     assert.equal(selector.getCellAtDepth(0), 0);
     assert.equal(value, 1 << 0);
+    assert.equal(selector._candidateSelectionFlags[0], 0);
   }
 });
 
@@ -342,6 +344,76 @@ await runTest('Decision overrides reject invalid values and replace placement br
   const choice = selector._consultDecisionHook(0, selector.getCellOrder(), grid, 0, 1, 3, 0, true);
   assert.deepEqual(choice, [1, 2, 4]);
   assert.equal(selector._candidateSelectionFlags[0], 0);
+});
+
+await runTest('Decision hook supports undefined return and isolates snapshot().maxValueInfo', () => {
+  const context = new GridTestContext({ gridSize: 4 });
+  const { selector, conflictScores } = makeSelector(context);
+  const grid = context.createGrid({ fill: context.lookupTables.allValues });
+
+  // Build a significant max value score (numValues=4, min=4, max=10).
+  for (let i = 0; i < 4; i++) conflictScores.increment(0, 1 << 0);
+  for (let i = 0; i < 10; i++) conflictScores.increment(0, 1 << 2);
+
+  let snap = null;
+  // Observe-only hook returning undefined (no explicit return null).
+  selector.setDecisionHook((d) => {
+    snap = d.snapshot();
+  });
+
+  const [, value, count] = select(selector, 0, grid, null, true);
+  assert.equal(value, 1 << 0);
+  assert.equal(count, 4);
+  assert.deepEqual(snap.maxValueInfo, { value: 1 << 2, score: 10 });
+
+  // Subsequent conflicts mutate ConflictScores' internal cache; snapshot must stay intact.
+  conflictScores.increment(0, 1 << 1);
+  assert.deepEqual(snap.maxValueInfo, { value: 1 << 2, score: 10 });
+});
+
+await runTest('CandidateSelector ignores step guide whose cell is already fixed', () => {
+  const context = new GridTestContext({ gridSize: 4 });
+  const allValues = context.lookupTables.allValues;
+  // Nominate a non-lowest bit (1 << 2) so overwriting with cellValues & -cellValues is observable.
+  const nominatedValue = 1 << 2;
+
+  const finder = {
+    cells: [2, 5, 7],
+    maybeFindCandidate: (grid, conflictScores, result) => {
+      result.score = 1e9;
+      result.value = nominatedValue;
+      result.cells.length = 0;
+      result.cells.push(2, 5, 7);
+      return true;
+    },
+  };
+  const handler = {
+    candidateFinders: () => [finder],
+    linkedSearchCells: () => [],
+  };
+
+  const { selector, conflictScores } = makeSelector(context, { handlerSet: [handler] });
+  conflictScores.scores[1] = 100;
+  conflictScores.scores[2] = 60;
+  conflictScores.scores[5] = 70;
+  conflictScores.scores[7] = 80;
+
+  const gridState = context.createGrid({ fill: allValues });
+  // Cell 0 is fixed at depth 0; cell 0 is no longer in cellOrder[1..].
+  gridState[0] = 1 << 0;
+  const [depth1] = select(selector, 0, gridState, null, true);
+  assert.equal(depth1, 1);
+
+  // Guide at depth 1 points to already-fixed cell 0 (without a value).
+  const stepState = {
+    step: 0,
+    stepGuides: new Map([[0, { cell: 0, depth: 1 }]]),
+  };
+
+  const [, value, count] = select(selector, 1, gridState, stepState, true);
+  assert.equal(value, nominatedValue);
+  assert.equal(count, 3);
+  assert.equal(selector._candidateSelectionFlags[1], 1);
 });
 
 logSuiteComplete('CandidateSelector invariants');
