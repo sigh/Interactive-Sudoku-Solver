@@ -289,4 +289,22 @@ await runTest('pruned branch cells are dropped from watched cells', () => {
   assert.equal(grid[2], valueMask(3));
 });
 
+await runTest('And strips init-only children and Or unwraps single-child And branches', () => {
+  const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
+  const branchA = new SameValues([0, 1], [2, 3]);
+  const handler = new Or(
+    new And(new GivenCandidates([[0, 1]]), branchA),
+    new GivenCandidates([[0, 2]]));
+  const { result, grid } = initTypedHandler(context, handler);
+  assert.equal(result, true);
+  assert.equal(handler._handlers[0], branchA);
+
+  // Branch 0 requires cell 0 = 1 (from GivenCandidates init) AND SameValues.
+  grid[0] = valueMask(1);
+  grid[1] = valueMask(2);
+  grid[2] = valueMask(3, 4);
+  grid[3] = valueMask(3, 4);
+  assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
+});
+
 logSuiteComplete('or.test.js');

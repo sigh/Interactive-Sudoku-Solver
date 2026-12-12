@@ -181,6 +181,12 @@ export class And extends SudokuConstraintHandler {
       this.cells = this.cells.constructor.from(watchedCells);
     }
 
+    // Drop init-only/no-op children (e.g. GivenCandidates, True, or
+    // exclusion-only AllDifferent whose enforcer twin was added above).
+    this._handlers = this._handlers.filter(h =>
+      h.enforceConsistency !== SudokuConstraintHandler.prototype.enforceConsistency
+      && !(h instanceof AllDifferent && h.cells.length === 0));
+
     return true;
   }
 
@@ -4502,7 +4508,9 @@ export class Or extends SudokuConstraintHandler {
         }
       }
 
-      validHandlers.push(handler);
+      validHandlers.push(
+        handler instanceof And && handler._handlers.length === 1
+          ? handler._handlers[0] : handler);
       this._initializations.push(initialization);
     }
 

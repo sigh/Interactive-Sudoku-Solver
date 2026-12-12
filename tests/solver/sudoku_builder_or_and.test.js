@@ -251,7 +251,9 @@ await runTest('released Given inputs preserve root and branch restrictions acros
     for (const child of h._handlers ?? []) visit(child);
   };
   for (const h of solver._internalSolver._handlerSet.getAll()) visit(h);
-  assert.ok(givens.length >= 3);
+  // And drops init-only GivenCandidates after initialize, leaving the root
+  // Given and the bare Or branch Given (both with _valueMap released).
+  assert.equal(givens.length, 2);
   assert.ok(givens.every(h => h._valueMap === null));
   assert.equal(constraint.toString(), original);
   assert.ok(expected.size > 0);
