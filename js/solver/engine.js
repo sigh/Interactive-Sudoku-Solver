@@ -169,7 +169,7 @@ export class SudokuSolver {
 
     if (result.guessDepth !== -1) {
       const numGridCells = this._geometry.numGridCells;
-      // The guess cell is the last item in the cell order.
+      // The guess cell is the last item in branchCells.
       const guessCellIndex = result.cellOrder[result.guessDepth];
       // The options are the values that existed in the old grid for the guess
       // cell.
@@ -241,7 +241,7 @@ export class SudokuSolver {
       counters: counters,
       timeMs: this._timer.elapsedMs(),
       done: this._internalSolver.state === InternalSolver.STATE_EXHAUSTED,
-    }
+    };
 
     if (this._internalSolver.estimationState) {
       state.estimate = { ...this._internalSolver.estimationState };
@@ -254,9 +254,12 @@ export class SudokuSolver {
 
 class SudokuSolverUtil {
   static gridToSolution(grid, valueOffset) {
-    return grid.map(value => {
-      return value ? LookupTables.toOffsetValue(value, valueOffset) : null;
-    });
+    const solution = new Uint16Array(grid.length);
+    for (let i = 0; i < grid.length; i++) {
+      const value = grid[i];
+      if (value) solution[i] = LookupTables.toOffsetValue(value, valueOffset);
+    }
+    return solution;
   }
 
   static makePencilmarks(grid, valueOffset) {
@@ -276,7 +279,7 @@ class SudokuSolverUtil {
     }
     return pencilmarks;
   }
-};
+}
 
 class DebugLogger {
   constructor(solver, debugOptions) {
@@ -289,7 +292,7 @@ class DebugLogger {
     };
     this._hasAnyDebugging = false;
     this._pendingDebugLogs = [];
-    this._adhHocCounters = new Map();
+    this._adHocCounters = new Map();
 
     if (debugOptions) {
       // Only copy over options for known values.
@@ -307,18 +310,18 @@ class DebugLogger {
   }
 
   setCounter(name, value) {
-    this._adhHocCounters.set(name, value);
+    this._adHocCounters.set(name, value);
   }
 
   incCounter(name, value) {
     if (value === undefined) value = 1;
-    this._adhHocCounters.set(
-      name, (this._adhHocCounters.get(name) || 0) + value);
+    this._adHocCounters.set(
+      name, (this._adHocCounters.get(name) || 0) + value);
   }
 
   log(data, level) {
     if (!this.enableLogs) {
-      // We throw so we catch accidentally checked calls to log() because
+      // We throw so we catch accidentally unchecked calls to log() because
       // they would hurt performance (even just creating the data object).
       throw new Error('Debug logs are not enabled');
     }
@@ -344,12 +347,12 @@ class DebugLogger {
       const stackTrace = this._solver._internalSolver.getStackTrace();
       result.stackTrace = stackTrace;
     }
-    if (this._adhHocCounters.size) {
-      result.counters = this._adhHocCounters;
+    if (this._adHocCounters.size) {
+      result.counters = this._adHocCounters;
     }
     return result;
   }
-};
+}
 
 class InternalSolver {
 
@@ -411,7 +414,7 @@ class InternalSolver {
 
     const handlerSet = new HandlerSet(handlers, this._numSearchCells);
 
-    if (this._debugLogger?.logLevel >= 2) {
+    if (this._debugLogger.logLevel >= 2) {
       for (const h of handlerSet) {
         this._debugLogger.log({
           loc: '_setUpHandlers',
@@ -429,8 +432,6 @@ class InternalSolver {
     const optimizer = new SudokuConstraintOptimizer(this._debugLogger);
     this._cellPriorities = optimizer.optimize(
       handlerSet, cellExclusions, this._geometry);
-
-    this._cellPriorities ??= new Int32Array(this._geometry.totalCells());
 
     const stateAllocator = new GridStateAllocator(
       this._geometry, this._numSearchCells);
@@ -491,10 +492,8 @@ class InternalSolver {
     };
 
     // _conflictScores are initialized to the cell priorities so that
-    // so that the initial part of the search is still able to prioritize cells
+    // the initial part of the search is still able to prioritize cells
     // which may lead to a conflict.
-    // NOTE: _conflictScores must not be reassigned as we pass the reference
-    // to the candidateSelector.
     this._conflictScores = new ConflictScores(
       this._cellPriorities,
       this._geometry.numValues);
@@ -535,10 +534,6 @@ class InternalSolver {
     }
 
     return { cells, values };
-  }
-
-  _setCandidateSelector(selector) {
-    this._candidateSelector = selector;
   }
 
   getConflictScores() {
@@ -706,11 +701,6 @@ class InternalSolver {
     return recStack;
   }
 
-  static YIELD_ON_SOLUTION = 0;
-  static YIELD_ON_STEP = -2;
-  static YIELD_NEVER = -1;
-  static YIELD_EVERY_BACKTRACK = 1;
-
   static STATE_UNSTARTED = 0;
   static STATE_INCOMPLETE = 1;
   static STATE_RESUMABLE = 2;
@@ -866,7 +856,7 @@ class InternalSolver {
           this._candidateSelector.getCellAtDepth(i));
       }
       // Queue up extra constraints based on prior backtracks. The idea being
-      // that constraints that apply this the conflict cell are likely
+      // that constraints that apply to the conflict cell are likely
       // to turn up a conflict here if it exists.
       // NOTE: This must use the value of lastConflictCell before recFrame
       //       is updated.
@@ -904,9 +894,7 @@ class InternalSolver {
       }
 
       // Propagate constraints.
-      const hasConflict = !this._enforceConstraints(
-        recFrame.gridState, pQueue);
-      if (hasConflict) {
+      if (!this._enforceConstraints(recFrame.gridState, pQueue)) {
         // Store the current cells, so that the level immediately above us
         // can act on this information to run extra constraints.
         if (recDepth > 0) {
@@ -935,9 +923,8 @@ class InternalSolver {
         if (maxBacktracks && recDepth && counters.backtracks >= maxBacktracks) {
           return;
         }
+        continue;
       }
-
-      if (hasConflict) continue;
 
       if (this._seenCandidateSet.enabledInSolver) {
         if (!this._seenCandidateSet.hasInterestingSolutions(grid)) {
@@ -1001,10 +988,10 @@ class InternalSolver {
 
     this.run(null, (grid) => {
       seenCandidateSet.addSolutionGrid(grid);
-      solutions.push(grid.slice(0, this._numSearchCells));
+      solutions.push(grid.slice());
 
-      // Once we have 2 solutions, then start ignoring branches which maybe
-      // duplicating existing solution (up to this point, every branch is
+      // Once we have 2 solutions, then start ignoring branches which may be
+      // duplicating existing solutions (up to this point, every branch is
       // interesting).
       if (counters.solutions === 2) {
         seenCandidateSet.enabledInSolver = true;
@@ -1202,7 +1189,6 @@ class InternalSolver {
     while (sampler.hasTail) {
       sampler.hasTail = false;
       const backtracksBefore = counters.backtracks;
-      solutionCount = 0;
       if (this._runFrom(sampler.tailState, exactSelector, tailBudget, onSolution)) {
         endLeaves = counters.backtracks - backtracksBefore;
         countedTail = true;
@@ -1332,17 +1318,12 @@ class PropagationQueue {
     this._setSkipNonEssentialFlag(false);
   }
 
-  // Reset and clear the accumulator.
+  // Reset and clear the queue.
   // If `skipNonEssential` is set then only essential handlers will be
-  // accumulated. This is useful when only fixed values remain.
+  // enqueued. This is useful when only fixed values remain.
   reset(skipNonEssential) {
     this._setSkipNonEssentialFlag(skipNonEssential);
     this._clear();
-    this.resetActiveHandler();
-  }
-
-  // Use this when we know that the list is already empty.
-  resetActiveHandler() {
     this._activeHandlerIndex = -1;
   }
 
@@ -1350,7 +1331,7 @@ class PropagationQueue {
   addForFixedCell(cell) {
     // Push exclusion handlers to the front of the queue.
     this._pushIndex(this._singletonHandlers[cell]);
-    // Push aux handlers if we are not skipping non-essentials.
+    // Enqueue aux handlers if we are not skipping non-essentials.
     // Aux handlers are only added when we are fixing a cell.
     if (!this._skipNonEssential) {
       this._enqueueIndexes(this._auxHandlers[cell], -1);
@@ -1602,7 +1583,7 @@ class GridStateAllocator {
     this._bitCursor = 16;
 
     this._gridCells = new Uint16Array(numSearchCells);
-    const allValues = LookupTables.get(geometry.numValues).allValues
+    const allValues = LookupTables.get(geometry.numValues).allValues;
     this._gridCells.fill(allValues);
   }
 
@@ -1637,20 +1618,20 @@ class GridStateAllocator {
   // We invalidate the grid by setting cells to zero. We want to set the
   // most meaningful cells to the user.
   invalidateGrid(handler) {
-    // Try to use the handler cells.
+    // Try to use the handler cells; otherwise fall back to exclusionCells.
     let cells = handler.cells;
-    // Otherwise use the exclusionCells.
     if (!cells.length) cells = handler.exclusionCells();
-    cells.forEach(c => this._gridCells[c] = 0);
-
-    // Otherwise just set the entire grid to 0.
-    if (!cells.length) this._gridCells.fill(0);
+    if (cells.length) {
+      for (const c of cells) this._gridCells[c] = 0;
+    } else {
+      // Otherwise just set the entire grid to 0.
+      this._gridCells.fill(0);
+    }
   }
-
 
   makeGridState() {
     const gridCells = this._gridCells;
-    const gridState = new gridCells.constructor(
+    const gridState = new Uint16Array(
       gridCells.length + this._extraState.length);
     gridState.set(gridCells);
     gridState.set(this._extraState, gridCells.length);
@@ -1782,13 +1763,8 @@ export class HandlerSet {
     this.replace(handler, new HandlerModule.True());
   }
 
-  _addOrdinary(handler, index) {
-    if (index === undefined) {
-      index = this._addToAll(handler);
-    } else {
-      this._allHandlers[index] = handler;
-    }
-
+  _addOrdinary(handler) {
+    const index = this._addToAll(handler);
     HandlerSet._appendIndexToCells(this._ordinaryHandlerMap, handler.cells, index);
     this._ordinaryIndexLookup.set(handler, index);
   }
@@ -1832,7 +1808,7 @@ export class HandlerSet {
   }
 
   // Return:
-  //   true if we added it to see.
+  //   true if we added it to seen.
   //   false if it already existed.
   _addToSeen(h) {
     if (!h.constructor.DEDUPES) return true;
