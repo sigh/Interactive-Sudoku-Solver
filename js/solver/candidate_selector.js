@@ -776,19 +776,21 @@ CandidateFinders.House = class House extends CandidateFinderBase {
   _scoreValue(grid, v, conflictScores, result) {
     const cells = this.cells;
     const numCells = cells.length;
-    let cell0 = 0;
+    let cell0 = -1;
     let cell1 = 0;
-    let maxCS = 0;
     for (let i = 0; i < numCells; i++) {
-      if (grid[cells[i]] & v) {
-        [cell0, cell1] = [cell1, cells[i]];
-        if (conflictScores[cell1] > maxCS) {
-          maxCS = conflictScores[cell1];
+      const cell = cells[i];
+      if (grid[cell] & v) {
+        if (cell0 < 0) {
+          cell0 = cell;
+        } else {
+          cell1 = cell;
+          break;
         }
       }
     }
 
-    const score = maxCS * 0.5;
+    const score = Math.max(conflictScores[cell0], conflictScores[cell1]) * 0.5;
     // NOTE: We replace the result if the score is equal.
     // It is better on the benchmarks.
     if (score < result.score) return false;
