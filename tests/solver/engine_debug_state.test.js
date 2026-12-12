@@ -65,4 +65,22 @@ await runTest('debugState should include stackTrace when enabled', () => {
   assert.ok(maxStackDepth > 0, `expected stackTrace depth > 0, got ${maxStackDepth}`);
 });
 
+await runTest('DebugLogger normalizes options and exports ad-hoc counters', () => {
+  const constraint = makeEasyClassicConstraint();
+
+  // logLevel '0' or negative must stay disabled; enableStepLogs without logLevel>0 stays false.
+  for (const opts of [{ logLevel: '0' }, { logLevel: -1 }, { enableStepLogs: true }]) {
+    const s = SudokuBuilder.build(constraint, opts);
+    assert.equal(s.debugState(), null);
+    assert.equal(s.debugLogger().enableLogs, false);
+    assert.equal(s.debugLogger().enableStepLogs, false);
+  }
+
+  // Ad-hoc counters enable debugState().
+  const s = SudokuBuilder.build(constraint, {});
+  assert.equal(s.debugState(), null);
+  s.debugLogger().incCounter('hits');
+  assert.equal(s.debugState().counters.get('hits'), 1);
+});
+
 logSuiteComplete('engine_debug_state');

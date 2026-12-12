@@ -4,7 +4,6 @@ const {
   Timer,
   arraysAreEqual,
   BitSet,
-  setPeek
 } = await import('../util.js' + self.VERSION_PARAM);
 const { LookupTables } = await import('./lookup_tables.js' + self.VERSION_PARAM);
 const { SudokuConstraintOptimizer } = await import('./optimizer.js' + self.VERSION_PARAM);
@@ -22,8 +21,8 @@ export class SudokuSolver {
 
     this._progressExtraStateFn = null;
     this._progressCallback = null;
-
-    this._reset();
+    this._timer = new Timer();
+    this._inSolutionSearch = false;
   }
 
   geometry() {
@@ -37,16 +36,15 @@ export class SudokuSolver {
   }
 
   setProgressCallback(callback, logFrequency) {
-    this._progressCallback = callback;
+    this._progressCallback = callback || null;
     this._internalSolver.setProgressCallback(
-      this._sendProgress.bind(this),
+      this._progressCallback && (() => this._sendProgress()),
       logFrequency);
   }
 
   _sendProgress() {
-    let extraState = null;
-    if (this._progressExtraStateFn) extraState = this._progressExtraStateFn();
-    if (this._progressCallback) this._progressCallback(extraState);
+    if (!this._progressCallback) return;
+    this._progressCallback(this._progressExtraStateFn?.() ?? null);
   }
 
   countSolutions(limit) {
@@ -70,13 +68,11 @@ export class SudokuSolver {
     this._internalSolver.unsetSampleSolution();
     this._progressExtraStateFn = () => {
       const sampleSolution = this._internalSolver.getSampleSolution();
-      let result = {};
-      if (sampleSolution) {
-        result.solutions = [SudokuSolverUtil.gridToSolution(
-          sampleSolution.subarray(0, this._numSearchCells), this._geometry.valueOffset)];
-        this._internalSolver.unsetSampleSolution();
-      }
-      return result;
+      if (!sampleSolution) return null;
+      const solution = SudokuSolverUtil.gridToSolution(
+        sampleSolution.subarray(0, this._numSearchCells), this._geometry.valueOffset);
+      this._internalSolver.unsetSampleSolution();
+      return { solutions: [solution] };
     };
 
     try {
@@ -134,6 +130,7 @@ export class SudokuSolver {
     // otherwise run from scratch.
     if (!this._internalSolver.canContinueSteps(n, guides)) this._reset();
 
+    const prevEnableStepLogs = this._debugLogger.enableStepLogs;
     this._debugLogger.enableStepLogs = false;
     if (this._debugLogger.enableLogs) {
       this._debugLogger.log({
@@ -144,31 +141,28 @@ export class SudokuSolver {
     }
 
     let result = null;
-    this._timer.runTimed(() => {
-      this._internalSolver.run(
-        { step: { n, stepGuides: guides, onStep: (r) => { result = r; } } },
-        () => { });
-    });
+    try {
+      this._timer.runTimed(() => {
+        this._internalSolver.run(
+          { step: { n, stepGuides: guides, onStep: (r) => { result = r; } } },
+          () => { });
+      });
+    } finally {
+      this._debugLogger.enableStepLogs = prevEnableStepLogs;
+    }
     if (!result) return null;
 
     const pencilmarks = SudokuSolverUtil.makePencilmarks(
       result.grid.subarray(0, this._numSearchCells), offset);
-    // Convert single-value pencilmarks to values.
-    for (let i = 0; i < pencilmarks.length; i++) {
-      if (pencilmarks[i].size === 1) {
-        pencilmarks[i] = setPeek(pencilmarks[i]);
-      }
-    }
 
     const returnValue = {
       pencilmarks: pencilmarks,
-      branchCells: result.cellOrder.subarray(0, result.guessDepth + 1),
+      branchCells: result.cellOrder.slice(0, result.guessDepth + 1),
       isSolution: result.isSolution,
       hasConflict: result.hasConflict,
     };
 
     if (result.guessDepth !== -1) {
-      const numGridCells = this._geometry.numGridCells;
       // The guess cell is the last item in branchCells.
       const guessCellIndex = result.cellOrder[result.guessDepth];
       // The options are the values that existed in the old grid for the guess
@@ -177,8 +171,7 @@ export class SudokuSolver {
         result.oldGrid[guessCellIndex], offset);
 
       returnValue.diffPencilmarks = SudokuSolverUtil.makeDiffPencilmarks(
-        result.oldGrid.subarray(0, numGridCells),
-        result.grid.subarray(0, numGridCells), offset);
+        result.oldGrid, result.grid, offset);
       returnValue.guessCell = this._geometry.makeCellIdFromIndex(guessCellIndex);
     }
 
@@ -265,8 +258,10 @@ class SudokuSolverUtil {
   static makePencilmarks(grid, valueOffset) {
     const pencilmarks = [];
     for (let i = 0; i < grid.length; i++) {
-      pencilmarks.push(
-        new Set(LookupTables.toOffsetValuesArray(grid[i], valueOffset)));
+      const v = grid[i];
+      pencilmarks.push(v && (v & (v - 1)) === 0
+        ? LookupTables.toOffsetValue(v, valueOffset)
+        : new Set(LookupTables.toOffsetValuesArray(v, valueOffset)));
     }
     return pencilmarks;
   }
@@ -284,37 +279,31 @@ class SudokuSolverUtil {
 class DebugLogger {
   constructor(solver, debugOptions) {
     this._solver = solver;
+    const opts = debugOptions || {};
     this._debugOptions = {
-      logLevel: 0,
-      enableStepLogs: false,
-      exportConflictHeatmap: false,
-      exportStackTrace: false,
+      logLevel: Math.max(0, +opts.logLevel || 0),
+      enableStepLogs: !!opts.enableStepLogs,
+      exportConflictHeatmap: !!opts.exportConflictHeatmap,
+      exportStackTrace: !!opts.exportStackTrace,
     };
-    this._hasAnyDebugging = false;
     this._pendingDebugLogs = [];
     this._adHocCounters = new Map();
 
-    if (debugOptions) {
-      // Only copy over options for known values.
-      for (const key of Object.keys(debugOptions)) {
-        if (key in this._debugOptions) {
-          this._debugOptions[key] = debugOptions[key];
-          this._hasAnyDebugging ||= !!debugOptions[key];
-        }
-      }
-    }
-
-    this.logLevel = +this._debugOptions.logLevel;
+    this.logLevel = this._debugOptions.logLevel;
     this.enableLogs = this.logLevel > 0;
-    this.enableStepLogs = this._debugOptions.enableStepLogs;
+    this.enableStepLogs = this.enableLogs && this._debugOptions.enableStepLogs;
+    this._hasAnyDebugging = this.enableLogs ||
+      this._debugOptions.exportConflictHeatmap ||
+      this._debugOptions.exportStackTrace;
   }
 
   setCounter(name, value) {
+    this._hasAnyDebugging = true;
     this._adHocCounters.set(name, value);
   }
 
-  incCounter(name, value) {
-    if (value === undefined) value = 1;
+  incCounter(name, value = 1) {
+    this._hasAnyDebugging = true;
     this._adHocCounters.set(
       name, (this._adHocCounters.get(name) || 0) + value);
   }
@@ -344,8 +333,7 @@ class DebugLogger {
         this._solver._internalSolver.getConflictScores().scores.slice();
     }
     if (this._debugOptions.exportStackTrace) {
-      const stackTrace = this._solver._internalSolver.getStackTrace();
-      result.stackTrace = stackTrace;
+      result.stackTrace = this._solver._internalSolver.getStackTrace();
     }
     if (this._adHocCounters.size) {
       result.counters = this._adHocCounters;
@@ -375,6 +363,7 @@ class InternalSolver {
       geometry, this._numSearchCells, this._handlerSet, debugLogger);
 
     this._recStack = this._initStack();
+    this._sampleSolution = new Uint16Array(this._numSearchCells);
     this._debugValueBuffer = new Uint16Array(this._numSearchCells);
     this._debugGridBuffer = new Uint16Array(this._initialGridState.length);
 
@@ -501,7 +490,7 @@ class InternalSolver {
 
     // Setup sample solution in a set state, so that by default we don't
     // populate it.
-    this._sampleSolution = this._initialGridState.slice(0, this._numSearchCells);
+    this._sampleSolution[0] = 1;
 
     this._resetRun();
   }
@@ -549,20 +538,20 @@ class InternalSolver {
   }
 
   _debugEnforceConsistency(loc, gridState, handler, pQueue) {
-    const oldGridState = this._debugGridBuffer.subarray(0, gridState.length);
-    oldGridState.set(gridState);
+    const numSearchCells = this._numSearchCells;
+    const oldGridCells = this._debugGridBuffer.subarray(0, numSearchCells);
+    oldGridCells.set(gridState.subarray(0, numSearchCells));
 
     const result = handler.enforceConsistency(gridState, pQueue);
     const handlerName = handler.debugName();
 
-    if (!arraysAreEqual(oldGridState, gridState)) {
+    if (!arraysAreEqual(oldGridCells, gridState.subarray(0, numSearchCells))) {
       const diff = {};
-      const numSearchCells = this._numSearchCells;
       const candidates = new Array(numSearchCells);
       candidates.fill(null);
       for (let i = 0; i < numSearchCells; i++) {
-        if (oldGridState[i] !== gridState[i]) {
-          candidates[i] = LookupTables.toValuesArray(oldGridState[i] & ~gridState[i]);
+        if (oldGridCells[i] !== gridState[i]) {
+          candidates[i] = LookupTables.toValuesArray(oldGridCells[i] & ~gridState[i]);
           diff[this._geometry.makeCellIdFromIndex(i)] = candidates[i];
         }
       }
@@ -636,9 +625,19 @@ class InternalSolver {
   // Whether a paused step run can continue to step n, instead of restarting.
   canContinueSteps(n, stepGuides) {
     const stepState = this._stepState;
-    return this._state === InternalSolver.STATE_RESUMABLE && stepState !== null &&
-      n > stepState.step &&
-      JSON.stringify([...stepGuides]) === JSON.stringify([...stepState.stepGuides]);
+    if (this._state !== InternalSolver.STATE_RESUMABLE || stepState === null ||
+      n <= stepState.step) {
+      return false;
+    }
+    const prevGuides = stepState.stepGuides;
+    if (stepGuides.size !== prevGuides.size) return false;
+    for (const [k, g] of stepGuides) {
+      const prev = prevGuides.get(k);
+      if (!prev || g.cell !== prev.cell || g.value !== prev.value || g.depth !== prev.depth) {
+        return false;
+      }
+    }
+    return true;
   }
 
   _continueSteps(stepMode) {
@@ -790,9 +789,7 @@ class InternalSolver {
   // Pure search loop — no initialisation, no state restoration.
   // Reads starting position from this._resumePosition.
   _runLoop(mode, onSolution) {
-    const yieldEveryStep = !!mode?.step;
-    const stepState = yieldEveryStep ? this._stepState : null;
-    const stepTarget = yieldEveryStep ? mode.step.n : 0;
+    const stepState = mode?.step ? this._stepState : null;
     const maxBacktracks = mode?.maxBacktracks ?? 0;
     const maxSolutions = mode?.maxSolutions ?? 0;
     const progressFrequencyMask = this._progress.frequencyMask;
@@ -817,13 +814,12 @@ class InternalSolver {
 
       if (count === 0) continue;
 
-      if (yieldEveryStep) {
-        const stepState = this._stepState;
+      if (stepState) {
         // Only stop when we are at a new node with multiple options.
         // If it is not a new node then we just backtracked, so there is
         // nothing interesting to show.
         if (count > 1 && isNewNode) {
-          if (stepState.step >= stepTarget) {
+          if (stepState.step >= stepState.stepTarget) {
             mode.step.onStep(
               this._makeStepYieldResult(grid, InternalSolver.STEP_RESULT_GUESS));
             recFrame.newNode = true;
@@ -889,7 +885,7 @@ class InternalSolver {
 
       iterationCounter++;
       if ((iterationCounter & progressFrequencyMask) === 0) {
-        this._progress.callback();
+        if (progressFrequencyMask >= 0) this._progress.callback();
         iterationCounter &= (1 << 30) - 1;
       }
 
@@ -904,14 +900,14 @@ class InternalSolver {
         counters.backtracks++;
         this._conflictScores.increment(cell, value);
 
-        if (yieldEveryStep) {
+        if (stepState) {
           // Ensure that the pending guess is visible in the grid.
-          if (this._stepState.pendingGuess.guess) {
+          if (stepState.pendingGuess.guess) {
             const guessCell = this._candidateSelector.getCellAtDepth(
-              this._stepState.pendingGuess.cellDepth);
-            grid[guessCell] = this._stepState.pendingGuess.guess;
+              stepState.pendingGuess.cellDepth);
+            grid[guessCell] = stepState.pendingGuess.guess;
           }
-          if (this._stepState.step >= stepTarget) {
+          if (stepState.step >= stepState.stepTarget) {
             mode.step.onStep(
               this._makeStepYieldResult(grid, InternalSolver.STEP_RESULT_CONFLICT));
             this._saveResumePosition(recDepth, iterationCounter);
@@ -944,8 +940,8 @@ class InternalSolver {
           this._sampleSolution.set(grid);
         }
         onSolution(grid);
-        if (yieldEveryStep) {
-          if (this._stepState.step >= stepTarget) {
+        if (stepState) {
+          if (stepState.step >= stepState.stepTarget) {
             mode.step.onStep(
               this._makeStepYieldResult(grid, InternalSolver.STEP_RESULT_SOLUTION));
             this._saveResumePosition(recDepth, iterationCounter);
@@ -986,27 +982,35 @@ class InternalSolver {
     const seenCandidateSet = this._seenCandidateSet;
     seenCandidateSet.resetWithThreshold(candidateSupportThreshold);
 
-    this.run(null, (grid) => {
-      seenCandidateSet.addSolutionGrid(grid);
-      solutions.push(grid.slice());
+    // Once we have threshold + 1 solutions, start ignoring branches which may
+    // be duplicating existing solutions (up to threshold, no branch can be
+    // saturated across all cells).
+    const enableThreshold = candidateSupportThreshold + 1;
+    try {
+      this.run(null, (grid) => {
+        seenCandidateSet.addSolutionGrid(grid);
+        solutions.push(grid.slice());
 
-      // Once we have 2 solutions, then start ignoring branches which may be
-      // duplicating existing solutions (up to this point, every branch is
-      // interesting).
-      if (counters.solutions === 2) {
-        seenCandidateSet.enabledInSolver = true;
-      }
-    });
+        if (counters.solutions === enableThreshold) {
+          seenCandidateSet.enabledInSolver = true;
+        }
+      });
+    } finally {
+      seenCandidateSet.enabledInSolver = false;
+    }
 
     return seenCandidateSet.getCandidateCounts();
   }
 
   validateLayout() {
-    const originalInitialGridState = this._initialGridState.slice();
-    const result = this._validateLayout(originalInitialGridState);
-    this._initialGridState = originalInitialGridState;
-    this._state = InternalSolver.STATE_EXHAUSTED;
-    return result;
+    const originalInitialGridState = this._initialGridState;
+    this._initialGridState = originalInitialGridState.slice();
+    try {
+      return this._validateLayout(originalInitialGridState);
+    } finally {
+      this._initialGridState = originalInitialGridState;
+      this._state = InternalSolver.STATE_EXHAUSTED;
+    }
   }
 
   _validateLayout(originalInitialGridState) {
@@ -1036,7 +1040,7 @@ class InternalSolver {
     // Function to fill a house with all values.
     const fillHouse = (house) => {
       this._initialGridState.set(originalInitialGridState);
-      house.cells.forEach((c, i) => this._initialGridState[c] = 1 << i);
+      house.cells.forEach((c, i) => this._initialGridState[c] &= 1 << i);
     };
 
     const attemptLog = [];
@@ -1095,11 +1099,9 @@ class InternalSolver {
   }
 
   setProgressCallback(callback, logFrequency) {
-    this._progress.callback = callback;
-    this._progress.frequencyMask = -1;
-    if (callback && logFrequency) {
-      this._progress.frequencyMask = (1 << logFrequency) - 1;
-    }
+    const enabled = !!(callback && logFrequency > 0);
+    this._progress.callback = enabled ? callback : null;
+    this._progress.frequencyMask = enabled ? (1 << Math.min(logFrequency, 30)) - 1 : -1;
   }
 
   // Number of samples between doublings of the tail budget limit and sample weight.
@@ -1269,7 +1271,7 @@ class SubtreeSizeEstimates {
 class PropagationQueue {
   // NOTE: This is intended to be created once, and reused.
   constructor(handlerSet) {
-    this._allHandlers = handlerSet.getAll();
+    this._allHandlers = handlerSet.getAll().slice();
     this._auxHandlers = handlerSet.getAuxHandlerMap();
 
     const singletonMap = handlerSet.getSingletonHandlerMap();
@@ -1285,15 +1287,20 @@ class PropagationQueue {
           return bIsUnique - aIsUnique;
         });
         this._allHandlers[index] = new HandlerModule.And(
-          ...sortedHandlers.map(i => this._allHandlers[i]));
+          ...sortedHandlers.map(j => this._allHandlers[j]));
       }
     }
 
-    const allOrdinaryHandlers = handlerSet.getOrdinaryHandlerMap();
-    // Create a mapping of just the essential ordinary handlers.
+    // Filter out no-op handlers (e.g. JigsawPiece, True) and build separate
+    // maps for all ordinary handlers vs. essential-only handlers.
+    const noopEnforce = HandlerModule.SudokuConstraintHandler.prototype.enforceConsistency;
+    const rawOrdinaryHandlers = handlerSet.getOrdinaryHandlerMap();
+    const allOrdinaryHandlers = [];
     const essentialOrdinaryHandlers = [];
-    for (let i = 0; i < allOrdinaryHandlers.length; i++) {
-      const list = allOrdinaryHandlers[i];
+    for (let i = 0; i < rawOrdinaryHandlers.length; i++) {
+      const list = rawOrdinaryHandlers[i].filter(
+        index => this._allHandlers[index].enforceConsistency !== noopEnforce);
+      allOrdinaryHandlers.push(list);
       essentialOrdinaryHandlers.push(
         list.filter(index => this._allHandlers[index].essential));
     }
@@ -1305,7 +1312,7 @@ class PropagationQueue {
       essentialOrdinaryHandlers,
     ];
 
-    this._linkedList = new Int16Array(this._allHandlers.length);
+    this._linkedList = new Int32Array(this._allHandlers.length);
     this._linkedList.fill(-2);  // -2 = Not in list.
     this._head = -1;  // -1 = null pointer.
     this._tail = -1;  // If list is empty, tail can be any value.
@@ -1387,7 +1394,7 @@ class PropagationQueue {
 
   // Push an index to the front of the queue.
   _pushIndex(index) {
-    if (this._linkedList[index] < -1) {
+    if (this._linkedList[index] === -2) {
       if (this._head === -1) {
         this._tail = index;
       }
@@ -1451,12 +1458,12 @@ export class CellExclusions {
     const group = new BitSet(this._numSearchCells);
     for (const h of handlerSet) {
       const exclusionCells = h.exclusionCells();
-      if (exclusionCells.length === 0) continue;
+      if (exclusionCells.length <= 1) continue;
 
       // Union the whole group into each member at once, rather than walking
       // every pair. A cell never excludes itself.
       group.clear();
-      for (const c of exclusionCells) group.add(c);
+      group.addAll(exclusionCells);
       for (const c of exclusionCells) {
         this._exclusions[c].union(group);
         this._exclusions[c].remove(c);
@@ -1465,6 +1472,7 @@ export class CellExclusions {
   }
 
   addMutualExclusion(cell1, cell2) {
+    if (cell1 === cell2) return;
     if (this._sealed) {
       throw new Error('Cannot add exclusions after caching.');
     }
@@ -1521,9 +1529,9 @@ export class CellExclusions {
   }
 
   getPairExclusions(pairIndex) {
-    this._sealed = true;
     let result = this._pairExclusions.get(pairIndex);
     if (result === undefined) {
+      this._sealed = true;
       // Unsigned shift: the key may be a negative int32 when the high cell is
       // >= 2^15 (see the pairExclusions comment above).
       result = this._computePairExclusions(pairIndex >>> 16, pairIndex & 0xffff);
@@ -1534,9 +1542,9 @@ export class CellExclusions {
   }
 
   getListExclusions(cells) {
-    this._sealed = true;
     let result = this._listExclusions.get(cells);
     if (result === undefined) {
+      this._sealed = true;
       result = this._computeListExclusions(cells);
       this._listExclusions.set(cells, result);
     }
@@ -1545,6 +1553,7 @@ export class CellExclusions {
 
   _computeListExclusions(cells) {
     const numCells = cells.length;
+    if (numCells === 0) return [];
 
     // Find the intersection of all exclusions.
     const allCellExclusions = this._exclusions[cells[0]].clone();
@@ -1557,10 +1566,8 @@ export class CellExclusions {
 
   _computePairExclusions(cell0, cell1) {
     // If we've cached the reverse order, then use that.
-    const revKey = (cell1 << 16) | cell0;
-    if (this._pairExclusions.has(revKey)) {
-      return this._pairExclusions.get(revKey);
-    }
+    const rev = this._pairExclusions.get((cell1 << 16) | cell0);
+    if (rev !== undefined) return rev;
 
     // Otherwise, calculate the intersection.
     const result = this._exclusions[cell0].clone();
@@ -1604,7 +1611,7 @@ class GridStateAllocator {
   // Read with `grid[offset] & mask`, set with `grid[offset] |= mask`.
   allocateBit() {
     if (this._bitCursor === 16) {
-      this._bitWordOffset = this.allocate(new Uint16Array(1));
+      this._bitWordOffset = this.allocate([0]);
       this._bitCursor = 0;
     }
     return { offset: this._bitWordOffset, mask: 1 << this._bitCursor++ };
@@ -1715,7 +1722,8 @@ export class HandlerSet {
     for (let i = 0; i < cells.length; i++) {
       intersectingHandlers.addAll(this._ordinaryHandlerMap[cells[i]]);
     }
-    intersectingHandlers.remove(this._ordinaryIndexLookup.get(handler));
+    const selfIndex = this._ordinaryIndexLookup.get(handler);
+    if (selfIndex !== undefined) intersectingHandlers.remove(selfIndex);
     return intersectingHandlers;
   }
 
@@ -1743,7 +1751,9 @@ export class HandlerSet {
   replace(oldHandler, newHandler) {
     newHandler.essential = oldHandler.essential;
 
-    const index = this._allHandlers.indexOf(oldHandler);
+    const index = this._ordinaryIndexLookup.get(oldHandler);
+    this._ordinaryIndexLookup.delete(oldHandler);
+    this._ordinaryIndexLookup.set(newHandler, index);
 
     this._allHandlers[index] = newHandler;
     if (!arraysAreEqual(oldHandler.cells, newHandler.cells)) {
@@ -1774,7 +1784,7 @@ export class HandlerSet {
       if (h.constructor.SINGLETON_HANDLER) {
         this.addSingletonHandlers(h);
       } else {
-        if (!this._addToSeen(h)) continue;
+        if (!this._addToSeen(h, /* isOrdinary= */ true)) continue;
         this._addOrdinary(h);
       }
     }
@@ -1783,7 +1793,7 @@ export class HandlerSet {
   addNonEssential(...handlers) {
     for (const h of handlers) {
       h.essential = false;
-      if (!this._addToSeen(h)) continue;
+      if (!this._addToSeen(h, /* isOrdinary= */ true)) continue;
       this._addOrdinary(h);
     }
   }
@@ -1810,7 +1820,7 @@ export class HandlerSet {
   // Return:
   //   true if we added it to seen.
   //   false if it already existed.
-  _addToSeen(h) {
+  _addToSeen(h, isOrdinary = false) {
     if (!h.constructor.DEDUPES) return true;
 
     const hash = HandlerSet._cellsHash(h.cells);
@@ -1822,8 +1832,15 @@ export class HandlerSet {
 
     // Duplicates share their cells, so they always reach here.
     const id = h.dedupId();
-    for (const other of bucket) {
+    for (let i = 0; i < bucket.length; i++) {
+      const other = bucket[i];
       if (other.dedupId() === id) {
+        // An aux handler must not suppress an ordinary handler, which also
+        // runs on cell updates and final verification.
+        if (isOrdinary && !this._ordinaryIndexLookup.has(other)) {
+          bucket[i] = h;
+          return true;
+        }
         // Make sure we mark the handler as essential if either
         // is essential.
         other.essential ||= h.essential;

@@ -42,6 +42,10 @@ await runTest('CellExclusions should allow adding manual exclusions', () => {
   exclusions.addMutualExclusion(0, 1);
   assert.equal(exclusions.isMutuallyExclusive(0, 1), true);
   assert.equal(exclusions.isMutuallyExclusive(0, 2), false);
+
+  // Self-exclusion is ignored.
+  exclusions.addMutualExclusion(3, 3);
+  assert.equal(exclusions.isMutuallyExclusive(3, 3), false);
 });
 
 await runTest('CellExclusions should propagate exclusions for same values', () => {
@@ -210,6 +214,7 @@ await runTest('CellExclusions should compute list exclusions', () => {
 
   const listExclusions = exclusions.getListExclusions([0, 1, 2]);
   assert.deepEqual(listExclusions, [3]);
+  assert.deepEqual(exclusions.getListExclusions([]), []);
 });
 
 await runTest('CellExclusions should seal after reading Array', () => {

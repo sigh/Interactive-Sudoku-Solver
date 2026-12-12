@@ -979,6 +979,121 @@ await runTest('validateLayout gives each house its own SEARCH_LIMIT budget', () 
   assert.deepEqual(budgets, [200, 200]);
 });
 
+await runTest('canContinueSteps compares stepGuides regardless of insertion or property order', () => {
+  const solver = buildSolver(makeMultiSolutionConstraint());
+  const internal = solver._internalSolver;
+  const g1 = new Map([
+    [1, { cell: 2, depth: 0 }],
+    [3, { value: 1, depth: 2 }],
+  ]);
+  solver.nthStep(0, g1);
+
+  // Compare directly against internal._stepState.stepGuides with reversed key & property order.
+  const stored = internal._stepState.stepGuides;
+  const reordered = new Map();
+  for (const [k, v] of [...stored.entries()].reverse()) {
+    reordered.set(k, { depth: v.depth, value: v.value, cell: v.cell });
+  }
+  assert.equal(internal.canContinueSteps(2, reordered), true);
+
+  reordered.get(1).cell = 3;
+  assert.equal(internal.canContinueSteps(2, reordered), false);
+});
+
+await runTest('setProgressCallback enforces internal progress invariants', () => {
+  const solver = buildSolver(makeEasyClassicConstraint());
+  const progress = solver._internalSolver._progress;
+
+  // Periodic updates enabled: both callback and frequencyMask are set.
+  solver.setProgressCallback(() => { }, 10);
+  assert.notEqual(progress.callback, null);
+  assert.equal(progress.frequencyMask, (1 << 10) - 1);
+
+  // Final-only (logFrequency=0): internal periodic state is fully cleared.
+  solver.setProgressCallback(() => { }, 0);
+  assert.equal(progress.callback, null);
+  assert.equal(progress.frequencyMask, -1);
+
+  // Clearing with null disables both internal state and _progressExtraStateFn work.
+  solver.setProgressCallback(null, 10);
+  assert.equal(progress.callback, null);
+  assert.equal(progress.frequencyMask, -1);
+  let extraCalled = false;
+  solver._progressExtraStateFn = () => { extraCalled = true; return {}; };
+  solver._sendProgress();
+  assert.equal(extraCalled, false);
+});
+
+await runTest('solveAllPossibilities clears enabledInSolver on exit and validateLayout restores initialGridState on throw', () => {
+  const solver = buildSolver(makeMultiSolutionConstraint());
+  const internal = solver._internalSolver;
+  solver.solveAllPossibilities();
+  assert.equal(internal._seenCandidateSet.enabledInSolver, false);
+
+  const before = internal._initialGridState.slice();
+  const origRun = internal.run.bind(internal);
+  internal.run = () => { throw new Error('boom'); };
+  assert.throws(() => internal.validateLayout(), /boom/);
+  internal.run = origRun;
+  assert.deepEqual(internal._initialGridState, before);
+});
+
+await runTest('PropagationQueue does not mutate HandlerSet._allHandlers and filters no-op handlers', () => {
+  // AntiTaxicab adds a second singleton handler per cell; HandlerSet should not be mutated in place.
+  const solver = buildSolver(new SudokuConstraint.Container([
+    new SudokuConstraint.AntiTaxicab(),
+  ]));
+  const internal = solver._internalSolver;
+  const hsAll = internal._handlerSet.getAll();
+  const pqAll = internal._propagationQueue._allHandlers;
+  assert.notEqual(hsAll, pqAll);
+  assert.equal(hsAll.some(h => h.constructor.name === 'And'), false);
+
+  // JigsawPiece inherits base no-op enforceConsistency and should not be in PropagationQueue maps.
+  const jigsawSolver = buildSolver(new SudokuConstraint.Container([
+    new SudokuConstraint.Shape('4x4'),
+    new SudokuConstraint.Jigsaw('4x4', 'R1C1', 'R1C2', 'R2C1', 'R2C2'),
+    new SudokuConstraint.Jigsaw('4x4', 'R1C3', 'R1C4', 'R2C3', 'R2C4'),
+    new SudokuConstraint.Jigsaw('4x4', 'R3C1', 'R3C2', 'R4C1', 'R4C2'),
+    new SudokuConstraint.Jigsaw('4x4', 'R3C3', 'R3C4', 'R4C3', 'R4C4'),
+  ]));
+  const pq = jigsawSolver._internalSolver._propagationQueue;
+  assert.equal(
+    jigsawSolver._internalSolver._handlerSet.getAll().some(h => h.constructor.name === 'JigsawPiece'),
+    true);
+  const allOrd = pq._ordinaryHandlersByEssential[0];
+  for (const list of allOrd) {
+    for (const idx of list) {
+      assert.notEqual(pq._allHandlers[idx].constructor.name, 'JigsawPiece');
+    }
+  }
+});
+
+await runTest('nthStep restores enableStepLogs, clones branchCells, and includes var cells in diffPencilmarks', () => {
+  // With logLevel: 1, enableStepLogs starts false and must be restored after nthStep.
+  const solver = SudokuBuilder.build(makeMultiSolutionConstraint(), { logLevel: 1 });
+  assert.equal(solver.debugLogger().enableStepLogs, false);
+  const step0 = solver.nthStep(0, new Map());
+  assert.equal(solver.debugLogger().enableStepLogs, false);
+  const step1 = solver.nthStep(1, new Map());
+  assert.equal(solver.debugLogger().enableStepLogs, false);
+
+  // branchCells from step1 must not be mutated when the solver resets.
+  const savedBranch = Array.from(step1.branchCells);
+  solver.countSolutions(1);
+  assert.deepEqual(Array.from(step1.branchCells), savedBranch);
+
+  // diffPencilmarks includes var cells (same length as pencilmarks).
+  const varSolver = buildSolver(new SudokuConstraint.Container([
+    new SudokuConstraint.Shape('4x4'),
+    new SudokuConstraint.ChaosConstruction(),
+  ]));
+  const varStep = varSolver.nthStep(1, new Map());
+  assert.equal(varStep.diffPencilmarks.length, varStep.pencilmarks.length);
+  assert.ok(varStep.diffPencilmarks.length > varSolver.geometry().numGridCells);
+  assert.ok(step0);
+});
+
 logSuiteComplete('SudokuSolver Engine');
 
 // ============================================================================
@@ -1100,6 +1215,41 @@ await runTest('HandlerSet should dedupe Sum handlers regardless of cell order', 
   hs.add(s1, s2);
   assert.equal(hs.numHandlers(), 1);
   assert.equal(hs.getAll()[0], s1);
+});
+
+await runTest('HandlerSet.addAux does not suppress a subsequent ordinary handler with same dedupId', () => {
+  const hs = new HandlerSet([], NUM_SEARCH_CELLS);
+  const aux = new DedupingHandler([0, 1, 2], 'same-id');
+  const ord = new DedupingHandler([0, 1, 2], 'same-id');
+
+  hs.addAux(aux);
+  hs.add(ord);
+  assert.equal(hs.getIndex(ord) !== undefined, true);
+  assert.equal(ord.essential, true);
+
+  // Subsequent duplicate (aux or ordinary) dedupes against the ordinary handler.
+  const dup = new DedupingHandler([0, 1, 2], 'same-id');
+  hs.add(dup);
+  assert.equal(hs.getIndex(dup), undefined);
+});
+
+await runTest('HandlerSet.replace updates _ordinaryIndexLookup and getIntersectingIndexes preserves bit 0', () => {
+  const hs = new HandlerSet([], NUM_SEARCH_CELLS);
+  const h0 = new DedupingHandler([0, 1], 'h0');
+  const h1 = new DedupingHandler([0, 2], 'h1');
+  hs.add(h0, h1);
+
+  const h2 = new DedupingHandler([0, 2], 'h2');
+  hs.replace(h1, h2);
+  assert.equal(hs.getIndex(h1), undefined);
+  assert.equal(hs.getIndex(h2), 1);
+
+  const intersecting = hs.getIntersectingIndexes(h2);
+  assert.equal(intersecting.has(0), true);
+  assert.equal(intersecting.has(1), false);
+
+  const nonMember = new DedupingHandler([0, 3], 'outside');
+  assert.equal(hs.getIntersectingIndexes(nonMember).has(0), true);
 });
 
 logSuiteComplete('HandlerSet');
