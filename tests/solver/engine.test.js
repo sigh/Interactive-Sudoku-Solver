@@ -17,6 +17,7 @@ const {
   SearchPriority,
   UniqueValueExclusion,
 } = await import('../../js/solver/handlers.js');
+const { Sum } = await import('../../js/solver/sum_handler.js');
 
 // ============================================================================
 // Test Data
@@ -878,6 +879,106 @@ await runTest('build rejects more than MAX_SEARCH_CELLS cells', () => {
   assert.throws(() => buildSolver(withVarCells(920)), /would exceed the .*-cell limit/);
 });
 
+await runTest('build accepts AntiTaxicab combined with Cage (clones sealed CellExclusions)', () => {
+  const constraint = new SudokuConstraint.Container([
+    new SudokuConstraint.AntiTaxicab(),
+    new SudokuConstraint.Cage(10, 'R1C1', 'R1C2'),
+  ]);
+  assert.doesNotThrow(() => buildSolver(constraint));
+});
+
+await runTest('nthSolution returns null for out-of-range or negative index', () => {
+  const solver = buildSolver(makeEasyClassicConstraint());
+  assert.equal(solver.nthSolution(-1), null);
+  assert.equal(solver.nthSolution(5), null);
+  assert.equal(solver.nthSolution(5), null);
+  assert.ok(solver.nthSolution(0) !== null);
+  assert.equal(solver.nthSolution(1), null);
+});
+
+await runTest('nthSolution resets cleanly after other solver operations', () => {
+  const constraint = makeMultiSolutionConstraint();
+  const solver = buildSolver(constraint);
+  const expected0 = solver.nthSolution(0);
+  const expected1 = solver.nthSolution(1);
+  assert.ok(expected0 && expected1);
+
+  // After nthStep (including a value guide that previously could infinite-loop).
+  const step0 = solver.nthStep(0, new Map());
+  assert.ok(step0);
+  const guided = solver.nthStep(1, new Map([[0, { depth: 0, value: expected0[0] }]]));
+  assert.ok(guided);
+  assert.deepEqual(solver.nthSolution(0), expected0);
+  assert.deepEqual(solver.nthSolution(1), expected1);
+
+  // After non-exact estimatedCountSolutions (leaves STATE_INCOMPLETE).
+  solver.estimatedCountSolutions(1);
+  assert.deepEqual(solver.nthSolution(0), expected0);
+
+  // After validateLayout (leaves STATE_EXHAUSTED with solutions=1).
+  solver.validateLayout();
+  assert.deepEqual(solver.nthSolution(1), expected1);
+
+  // After solveAllPossibilities (leaves STATE_EXHAUSTED with witness count < total solutions).
+  solver.solveAllPossibilities();
+  assert.deepEqual(solver.nthSolution(1), expected1);
+});
+
+await runTest('InternalSolver.run rejects switching modes from paused state', () => {
+  const solver = buildSolver(makeMultiSolutionConstraint());
+  const internal = solver._internalSolver;
+
+  // Paused in step mode -> cannot resume with maxSolutions.
+  solver.nthStep(0, new Map());
+  assert.throws(
+    () => internal.run({ maxSolutions: 1 }, () => { }),
+    /paused step state requires step mode/);
+
+  // Paused in solution mode -> cannot resume with step mode.
+  solver.nthSolution(0);
+  assert.throws(
+    () => internal.run({ step: { n: 1, stepGuides: new Map(), onStep: () => { } } }, () => { }),
+    /cannot switch to step mode/);
+});
+
+await runTest('InternalSolver marks STATE_EXHAUSTED when final leaf lands on maxBacktracks', () => {
+  const solver = buildSolver(makeEasyClassicConstraint());
+  const internal = solver._internalSolver;
+  const InternalSolver = internal.constructor;
+  internal.reset();
+  let solutions = 0;
+  internal.run({ maxBacktracks: 1 }, () => { solutions++; });
+  assert.equal(solutions, 1);
+  assert.equal(internal.counters.backtracks, 1);
+  assert.equal(internal.state, InternalSolver.STATE_EXHAUSTED);
+});
+
+await runTest('validateLayout gives each house its own SEARCH_LIMIT budget', () => {
+  const solver = buildSolver(makeEmptyGridConstraint('4x4'));
+  const internal = solver._internalSolver;
+  const InternalSolver = internal.constructor;
+  const origRun = internal.run.bind(internal);
+  const budgets = [];
+  internal.run = (mode, onSolution) => {
+    if (mode?.maxBacktracks) {
+      budgets.push(mode.maxBacktracks - internal.counters.backtracks);
+      // Simulate hitting SEARCH_LIMIT without exhausting on the first house,
+      // then exhausting with no solution on the second house.
+      if (budgets.length === 1) {
+        internal.counters.backtracks = mode.maxBacktracks;
+        internal._state = InternalSolver.STATE_INCOMPLETE;
+        return;
+      }
+      internal.counters.backtracks += 5;
+      internal._state = InternalSolver.STATE_EXHAUSTED;
+      return;
+    }
+    return origRun(mode, onSolution);
+  };
+  assert.equal(solver.validateLayout(), null);
+  assert.deepEqual(budgets, [200, 200]);
+});
+
 logSuiteComplete('SudokuSolver Engine');
 
 // ============================================================================
@@ -989,6 +1090,16 @@ await runTest('HandlerSet should not confuse a subclass with its parent', () => 
 
   hs.add(parent, child);
   assert.equal(hs.numHandlers(), 2);
+});
+
+await runTest('HandlerSet should dedupe Sum handlers regardless of cell order', () => {
+  const hs = new HandlerSet([], NUM_SEARCH_CELLS);
+  const s1 = new Sum([2, 1, 0], 6);
+  const s2 = new Sum([0, 1, 2], 6);
+
+  hs.add(s1, s2);
+  assert.equal(hs.numHandlers(), 1);
+  assert.equal(hs.getAll()[0], s1);
 });
 
 logSuiteComplete('HandlerSet');

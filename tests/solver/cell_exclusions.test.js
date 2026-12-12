@@ -255,15 +255,18 @@ await runTest('CellExclusions should check areMutuallyExclusive correctly', () =
   assert.equal(exclusions.areMutuallyExclusive([0, 1, 3]), false);
 });
 
-await runTest('CellExclusions should clone correctly and preserve sealed state', () => {
+await runTest('CellExclusions should clone unsealed so fresh clone can add exclusions without mutating sealed source', () => {
   const handlerSet = createHandlerSet();
   const exclusions = new CellExclusions(handlerSet, GEOMETRY_9x9.numGridCells);
   exclusions.addMutualExclusion(0, 1);
-  exclusions.getArray(0); // Seals it
+  exclusions.getArray(0); // Seals source
 
   const clone = exclusions.clone();
   assert.equal(clone.isMutuallyExclusive(0, 1), true);
-  assert.throws(() => clone.addMutualExclusion(1, 2), /Cannot add exclusions after caching/);
+  clone.addMutualExclusion(1, 2);
+  assert.equal(clone.isMutuallyExclusive(1, 2), true);
+  assert.equal(exclusions.isMutuallyExclusive(1, 2), false);
+  assert.throws(() => exclusions.addMutualExclusion(1, 2), /Cannot add exclusions after caching/);
 });
 
 await runTest('CellExclusions should allow modifications on clone if not sealed', () => {
@@ -290,7 +293,7 @@ await runTest('CellExclusions clone adds local exclusions without changing seale
   assert.equal(exclusions.isMutuallyExclusive(1, 2), false);
 });
 
-await runTest('CellExclusions should merge sets when calling areSameValue', () => {
+await runTest('CellExclusions should merge sets symmetrically and without self-exclusions in areSameValue', () => {
   const handlerSet = createHandlerSet();
   const exclusions = new CellExclusions(handlerSet, GEOMETRY_9x9.numGridCells);
 
@@ -300,10 +303,23 @@ await runTest('CellExclusions should merge sets when calling areSameValue', () =
   // Merge 0 and 1.
   exclusions.areSameValue(0, 1);
 
-  // 0 should now have 1's exclusions (3)
+  // Both directions must stay symmetric.
   assert.equal(exclusions.isMutuallyExclusive(0, 3), true);
-  // 1 should now have 0's exclusions (2)
+  assert.equal(exclusions.isMutuallyExclusive(3, 0), true);
   assert.equal(exclusions.isMutuallyExclusive(1, 2), true);
+  assert.equal(exclusions.isMutuallyExclusive(2, 1), true);
+  assert.equal(exclusions.areMutuallyExclusive([1, 2]), true);
+  assert.equal(exclusions.areMutuallyExclusive([2, 1]), true);
+
+  // If two mutually exclusive cells are marked same-value (unsatisfiable),
+  // neither should end up excluding itself.
+  const excl2 = new CellExclusions(createHandlerSet(), GEOMETRY_9x9.numGridCells);
+  excl2.addMutualExclusion(0, 1);
+  excl2.addMutualExclusion(0, 2);
+  excl2.areSameValue(0, 1);
+  assert.equal(excl2.isMutuallyExclusive(0, 0), false);
+  assert.equal(excl2.isMutuallyExclusive(1, 1), false);
+  assert.equal(excl2.isMutuallyExclusive(2, 1), true);
 });
 
 await runTest('CellExclusions should return sorted array from getArray', () => {

@@ -33,6 +33,7 @@ export class SudokuSolver {
   _reset() {
     this._internalSolver.reset();
     this._timer = new Timer();
+    this._inSolutionSearch = false;
   }
 
   setProgressCallback(callback, logFrequency) {
@@ -93,21 +94,26 @@ export class SudokuSolver {
   }
 
   nthSolution(n) {
+    if (!(n >= 0)) return null;
     n++;  // Convert to 1-indexed target.
 
-    // Going backwards: restart from scratch.
-    if (n <= this._internalSolver.counters.solutions) {
+    // Restart if going backwards or switching from another solver mode.
+    const internal = this._internalSolver;
+    if ((!this._inSolutionSearch && internal.state !== InternalSolver.STATE_UNSTARTED) ||
+      n <= internal.counters.solutions) {
       this._reset();
     }
+    this._inSolutionSearch = false;
 
     let grid = null;
     this._timer.runTimed(() => {
-      if (this._internalSolver.state !== InternalSolver.STATE_EXHAUSTED) {
-        this._internalSolver.run({ maxSolutions: n }, (g) => { grid = g; });
+      if (internal.state !== InternalSolver.STATE_EXHAUSTED) {
+        internal.run({ maxSolutions: n }, (g) => { grid = g; });
       }
     });
+    this._inSolutionSearch = true;
 
-    if (!grid) return null;
+    if (!grid || internal.counters.solutions < n) return null;
     return SudokuSolverUtil.gridToSolution(
       grid.subarray(0, this._numSearchCells), this._geometry.valueOffset);
   }
@@ -505,6 +511,7 @@ class InternalSolver {
     // Preserve conflict scores between runs (since this is currently only
     // used internally).
     // Candidate selector must be made aware of the new conflict scores.
+    this._stepState = null;
     this._candidateSelector.reset(this._conflictScores);
     this._resumePosition = { recDepth: 0, iterationCounter: 0, selection: null };
 
@@ -731,14 +738,23 @@ class InternalSolver {
     if (this._state === InternalSolver.STATE_UNSTARTED) {
       this._initRun(mode);
     } else if (this._state === InternalSolver.STATE_RESUMABLE) {
-      if (mode?.step && this._stepState) {
+      if (this._stepState) {
+        if (!mode?.step) {
+          throw new Error('run() from paused step state requires step mode');
+        }
         this._continueSteps(mode.step);
-      } else if (!mode?.maxSolutions) {
-        throw new Error('run() from resumable state requires maxSolutions');
-      } else if (mode.maxSolutions <= this.counters.solutions) {
-        throw new Error(
-          `run() maxSolutions (${mode.maxSolutions}) must exceed ` +
-          `current solution count (${this.counters.solutions})`);
+      } else {
+        if (mode?.step) {
+          throw new Error('run() cannot switch to step mode from a paused non-step search');
+        }
+        if (!mode?.maxSolutions) {
+          throw new Error('run() from resumable state requires maxSolutions');
+        }
+        if (mode.maxSolutions <= this.counters.solutions) {
+          throw new Error(
+            `run() maxSolutions (${mode.maxSolutions}) must exceed ` +
+            `current solution count (${this.counters.solutions})`);
+        }
       }
     } else {
       throw new Error('run() requires STATE_UNSTARTED or STATE_RESUMABLE; call reset() first');
@@ -785,6 +801,7 @@ class InternalSolver {
   // Reads starting position from this._resumePosition.
   _runLoop(mode, onSolution) {
     const yieldEveryStep = !!mode?.step;
+    const stepState = yieldEveryStep ? this._stepState : null;
     const stepTarget = yieldEveryStep ? mode.step.n : 0;
     const maxBacktracks = mode?.maxBacktracks ?? 0;
     const maxSolutions = mode?.maxSolutions ?? 0;
@@ -804,7 +821,7 @@ class InternalSolver {
 
       const { nextDepth, value, count } = resumeSelection ??
         this._candidateSelector.selectNextCandidate(
-          cellDepth, recFrame.gridState, this._stepState, isNewNode);
+          cellDepth, recFrame.gridState, stepState, isNewNode);
       resumeSelection = null;
       recFrame.newNode = false;
 
@@ -915,7 +932,7 @@ class InternalSolver {
           this._incStep();
         }
 
-        if (maxBacktracks && counters.backtracks >= maxBacktracks) {
+        if (maxBacktracks && recDepth && counters.backtracks >= maxBacktracks) {
           return;
         }
       }
@@ -953,7 +970,7 @@ class InternalSolver {
           this._saveResumePosition(recDepth, iterationCounter);
           return;
         }
-        if (maxBacktracks && counters.backtracks >= maxBacktracks) {
+        if (maxBacktracks && recDepth && counters.backtracks >= maxBacktracks) {
           return;
         }
         continue;
@@ -1052,11 +1069,13 @@ class InternalSolver {
       this._conflictScores.decay();
 
       let grid = null;
-      // Stop at first solution OR SEARCH_LIMIT total backtracks.
-      this.run({ maxSolutions: 1, maxBacktracks: SEARCH_LIMIT }, (g) => { grid = g; });
+      // Stop at first solution OR SEARCH_LIMIT backtracks for this house.
+      this.run(
+        { maxSolutions: 1, maxBacktracks: this.counters.backtracks + SEARCH_LIMIT },
+        (g) => { grid = g; });
 
       if (grid) return grid;
-      if (this.counters.backtracks < SEARCH_LIMIT) return null;
+      if (this._state === InternalSolver.STATE_EXHAUSTED) return null;
       attemptLog.push([house, this.counters.progressRatio]);
       return undefined;
     };
@@ -1444,7 +1463,6 @@ export class CellExclusions {
     if (additionalHandlers?.length) {
       clone._addHandlerExclusions(additionalHandlers);
     }
-    clone._sealed = this._sealed;
     return clone;
   }
 
@@ -1479,9 +1497,15 @@ export class CellExclusions {
     if (this._sealed) {
       throw new Error('Cannot add exclusions after caching.');
     }
-    // Both end up holding the union, matching the original pairwise copy.
-    this._exclusions[cell1].union(this._exclusions[cell0]);
-    this._exclusions[cell0].union(this._exclusions[cell1]);
+    const set0 = this._exclusions[cell0];
+    const set1 = this._exclusions[cell1];
+    // Union both sets, keep no self-exclusions, and preserve graph symmetry.
+    set1.union(set0);
+    set0.copyFrom(set1);
+    set0.remove(cell0);
+    set1.remove(cell1);
+    set0.forEachBit((c) => this._exclusions[c].add(cell0));
+    set1.forEachBit((c) => this._exclusions[c].add(cell1));
   }
 
   isMutuallyExclusive(cell1, cell2) {
@@ -1836,10 +1860,13 @@ export class HandlerSet {
 
 
   static _cellsHash(cells) {
-    // Seeded with the length so that a leading cell 0 still contributes.
-    let hash = cells.length;
+    // Order-independent hash so handlers whose dedupId() is canonicalized
+    // regardless of cell order (e.g. Sum) always land in the same bucket.
+    let hash = Math.imul(cells.length, 0x9e3779b1);
     for (let i = 0; i < cells.length; i++) {
-      hash = ((hash << 7) | (hash >>> 25)) ^ cells[i];
+      let x = Math.imul(cells[i] + 1, 0x85ebca6b);
+      x ^= x >>> 13;
+      hash = (hash + Math.imul(x, 0xc2b2ae35)) | 0;
     }
     return hash;
   }
