@@ -20,15 +20,15 @@ export const SEGMENT_BREAK = Object.freeze({ toString: () => 'SEGMENT_BREAK' });
 // mask bit is `numValues` (nfa_handler builds the matching mask when it propagates).
 const segmentBreakSymbol = (numValues) => new NFA.Symbol(numValues + 1);
 
-// Sentinel value for removed states in remap arrays.
-// Using -1 keeps the array in packed SMI mode in V8.
-const REMOVE_STATE = -1;
-
 // Have a maximum state count to prevent unbounded state growth.
 // This must be at most (1 << 16) to work with the constraint handler.
 const MAX_STATE_COUNT = 1 << 12;
 
 export class NFA {
+  // Sentinel value for removed states in remap arrays.
+  // Using -1 keeps the array in packed SMI mode in V8.
+  static REMOVE_STATE = -1;
+
   constructor({ stateLimit = null } = {}) {
     this._startIds = new Set();
     this._acceptIds = new Set();
@@ -214,13 +214,15 @@ export class NFA {
   }
 
   // Remaps states according to `remap` array, where remap[oldIndex] = newIndex.
-  // States with REMOVED_STATE (-1) remap values are removed (transitions to them are dropped).
+  // States with NFA.REMOVE_STATE (-1) remap values are removed (transitions to them are dropped).
   // When multiple old states map to the same new index (merging), one is chosen
   // arbitrarily to provide transitions - callers must ensure merged states have
   // identical transitions (or are terminal states with no transitions).
   remapStates(remap) {
     this._assertSealed();
     this._assertNoEpsilon();
+
+    const REMOVE_STATE = NFA.REMOVE_STATE;
 
     // Reorder and remap transitions (iterate in old order, populate out of order).
     const newTransitions = [];
@@ -253,8 +255,14 @@ export class NFA {
             targets[writeIndex++] = mapped;
           }
         }
-        targets.length = writeIndex;
-
+        if (writeIndex === 0) {
+          stateTrans[symbolIndex] = undefined;
+        } else {
+          targets.length = writeIndex;
+        }
+      }
+      while (stateTrans.length && !stateTrans[stateTrans.length - 1]) {
+        stateTrans.length--;
       }
       newTransitions[newIndex] = stateTrans;
     }
@@ -327,94 +335,48 @@ export class NFA {
     this._epsilon = [];
   }
 
-  // Creates a reversed NFA where all transitions point backwards.
-  // The reversed NFA has accept states as starts and start states as accepts.
-  _createReversed() {
-    this._assertNoEpsilon();
+  // BFS from `startIds`, returning [i] = min distance (Infinity if unreachable).
+  _bfsDistances(startIds, forEachNeighbor) {
+    const dist = new Array(this._transitions.length).fill(Infinity);
+    let currentLevel = [...startIds];
+    for (const id of currentLevel) dist[id] = 0;
 
-    const numStates = this._transitions.length;
-    const reversed = new NFA();
-
-    // Create all states.
-    for (let i = 0; i < numStates; i++) {
-      reversed.addState();
-    }
-
-    // Reverse transitions.
-    for (let stateId = 0; stateId < numStates; stateId++) {
-      const transitions = this._transitions[stateId];
-      for (let symbolIndex = 0; symbolIndex < transitions.length; symbolIndex++) {
-        const targets = transitions[symbolIndex];
-        if (!targets) continue;
-        for (const target of targets) {
-          reversed.addTransition(target, stateId, new NFA.Symbol(symbolIndex + 1));
-        }
-      }
-    }
-
-    // Swap start and accept.
-    for (const acceptId of this._acceptIds) {
-      reversed.addStartId(acceptId);
-    }
-    for (const startId of this._startIds) {
-      reversed.addAcceptId(startId);
-    }
-
-    reversed.seal();
-    return reversed;
-  }
-
-  // Returns the set of states reachable from start states.
-  _reachableFromStart() {
-    this._assertNoEpsilon();
-
-    const reachable = new Set(this._startIds);
-    const stack = [...this._startIds];
-
-    while (stack.length) {
-      const stateId = stack.pop();
-      const transitions = this._transitions[stateId];
-      for (let symbolIndex = 0; symbolIndex < transitions.length; symbolIndex++) {
-        const targets = transitions[symbolIndex];
-        if (!targets) continue;
-        for (const target of targets) {
-          if (!reachable.has(target)) {
-            reachable.add(target);
-            stack.push(target);
-          }
-        }
-      }
-    }
-
-    return reachable;
-  }
-
-  // BFS from start states, returns array where [i] = min depth from start (Infinity if unreachable).
-  _computeDepthsFromStart() {
-    const numStates = this._transitions.length;
-    const depths = new Array(numStates).fill(Infinity);
-    let currentLevel = [...this._startIds];
-
-    for (const id of currentLevel) depths[id] = 0;
-
-    for (let depth = 0; currentLevel.length; depth++) {
+    for (let d = 0; currentLevel.length; d++) {
       const nextLevel = [];
       for (const stateId of currentLevel) {
-        const transitions = this._transitions[stateId];
-        for (let symbolIndex = 0; symbolIndex < transitions.length; symbolIndex++) {
-          const targets = transitions[symbolIndex];
-          if (!targets) continue;
-          for (const target of targets) {
-            if (depths[target] === Infinity) {
-              depths[target] = depth + 1;
-              nextLevel.push(target);
-            }
+        forEachNeighbor(stateId, (next) => {
+          if (dist[next] === Infinity) {
+            dist[next] = d + 1;
+            nextLevel.push(next);
           }
-        }
+        });
       }
       currentLevel = nextLevel;
     }
-    return depths;
+    return dist;
+  }
+
+  _computeDistancesToAccept() {
+    const numStates = this._transitions.length;
+    const revAdj = Array.from({ length: numStates }, () => []);
+    for (let stateId = 0; stateId < numStates; stateId++) {
+      for (const targets of this._transitions[stateId]) {
+        if (!targets) continue;
+        for (const target of targets) revAdj[target].push(stateId);
+      }
+    }
+    return this._bfsDistances(this._acceptIds, (s, visit) => {
+      for (const pred of revAdj[s]) visit(pred);
+    });
+  }
+
+  _computeDepthsFromStart() {
+    return this._bfsDistances(this._startIds, (s, visit) => {
+      for (const targets of this._transitions[s]) {
+        if (!targets) continue;
+        for (const target of targets) visit(target);
+      }
+    });
   }
 
   // Removes dead states - states that can't be part of a valid path within maxDepth.
@@ -432,9 +394,7 @@ export class NFA {
     const maxValidPath = 2 * numStates - 2;
     const effectiveMaxDepth = Math.min(maxDepth, maxValidPath);
 
-    // Always compute backward distances. Reversed NFA has accept states as
-    // starts - BFS from those gives distances to accept.
-    const distToAccept = this._createReversed()._computeDepthsFromStart();
+    const distToAccept = this._computeDistancesToAccept();
 
     // Compute forward depths only if needed:
     // - When !allStatesAreReachable: need to detect unreachable states
@@ -443,26 +403,15 @@ export class NFA {
       ? this._computeDepthsFromStart()
       : null;
 
-    // Find dead states: d + distToAccept > effectiveMaxDepth
+    // Build remap: live states (d + distToAccept <= effectiveMaxDepth) become 0, 1, 2, ...
     // Works with Infinity because effectiveMaxDepth is always finite.
-    const deadStates = new Set();
-    for (let i = 0; i < numStates; i++) {
-      const d = depths ? depths[i] : 0;
-      if (d + distToAccept[i] > effectiveMaxDepth) {
-        deadStates.add(i);
-      }
-    }
-
-    if (deadStates.size === 0) return;
-
-    // Build remap: liveStates in order become 0, 1, 2, ...
-    const remap = new Array(numStates).fill(REMOVE_STATE);
+    const remap = new Int32Array(numStates);
     let newIndex = 0;
     for (let i = 0; i < numStates; i++) {
-      if (!deadStates.has(i)) {
-        remap[i] = newIndex++;
-      }
+      const d = depths ? depths[i] : 0;
+      remap[i] = d + distToAccept[i] > effectiveMaxDepth ? NFA.REMOVE_STATE : newIndex++;
     }
+    if (newIndex === numStates) return;
 
     this.remapStates(remap);
   }
@@ -817,13 +766,13 @@ export class NFASerializer {
     const numStates = nfa.numStates();
     const startCount = nfa.getStartIds().size;
 
-    // Build startIsAccept bitmask: bit i is set if start state i is accepting.
+    // Build startIsAccept flags: startIsAccept[i] is 1 if start state i is accepting.
     // After normalization, start states are 0..startCount-1 in order.
-    let startIsAccept = 0;
+    const startIsAccept = new Uint8Array(startCount);
     let acceptCount = nfa.getAcceptIds().size;
     for (let i = 0; i < startCount; i++) {
       if (nfa.isAccepting(i)) {
-        startIsAccept |= (1 << i);
+        startIsAccept[i] = 1;
         acceptCount--;
       }
     }
@@ -832,7 +781,7 @@ export class NFASerializer {
     if (symbolCount > this.MAX_SYMBOLS) {
       throw new Error(`NFA requires ${symbolCount} symbols but only ${this.MAX_SYMBOLS} are supported`);
     }
-    const stateBits = Math.max(1, requiredBits(numStates - 1));
+    const stateBits = Math.max(1, requiredBits(Math.max(numStates - 1, startCount)));
     if (stateBits > this.MAX_STATE_BITS) {
       throw new Error(`NFA exceeds maximum supported state count (${1 << this.MAX_STATE_BITS})`);
     }
@@ -879,7 +828,7 @@ export class NFASerializer {
 
     for (let i = 0; i < startCount; i++) {
       nfa.addStartId(i);
-      if (startIsAccept & (1 << i)) {
+      if (startIsAccept[i]) {
         nfa.addAcceptId(i);
       }
     }
@@ -924,10 +873,6 @@ export class NFASerializer {
     nfa.remapStates(remap);
   }
 
-  static _isTerminalState(nfa, stateId) {
-    return !nfa.hasTransitions(stateId) && !nfa.getEpsilons(stateId).length;
-  }
-
   static _writeHeader(writer, { format, symbolCount, stateBits, startCount, startIsAccept, acceptCount, transitionCountBits }) {
     if (!this._isValidFormat(format)) {
       throw new Error('NFA serialization format is unsupported');
@@ -944,12 +889,18 @@ export class NFASerializer {
     if (startCount < 1 || startCount >= (1 << stateBits)) {
       throw new Error('Start state count exceeds encodable range for header');
     }
+    if (format === this.FORMAT.PLAIN &&
+        transitionCountBits >= (1 << this.SYMBOL_COUNT_FIELD_BITS)) {
+      throw new Error('Transition count bit width exceeds encodable range for header');
+    }
     writer.writeBits(format, this.HEADER_FORMAT_BITS);
     writer.writeBits(stateBits - 1, this.STATE_BITS_FIELD_BITS);
     writer.writeBits(symbolCount - 1, this.SYMBOL_COUNT_FIELD_BITS);
     writer.writeBits(startCount, stateBits);
     writer.writeBits(acceptCount, stateBits);
-    writer.writeBits(startIsAccept, startCount);
+    for (let i = startCount - 1; i >= 0; i--) {
+      writer.writeBits(startIsAccept[i], 1);
+    }
     if (format === this.FORMAT.PLAIN) {
       writer.writeBits(transitionCountBits, this.SYMBOL_COUNT_FIELD_BITS);
     }
@@ -962,15 +913,12 @@ export class NFASerializer {
     }
     const stateBits = reader.readBits(this.STATE_BITS_FIELD_BITS) + 1;
     const symbolCount = reader.readBits(this.SYMBOL_COUNT_FIELD_BITS) + 1;
-    if (stateBits < this.MIN_STATE_BITS || stateBits > this.MAX_STATE_BITS) {
-      throw new Error('State bit width is out of range for header decoding');
-    }
-    if (symbolCount < this.MIN_SYMBOLS || symbolCount > this.MAX_SYMBOLS) {
-      throw new Error('Symbol count is out of range for header decoding');
-    }
     const startCount = reader.readBits(stateBits);
     const acceptCount = reader.readBits(stateBits);
-    const startIsAccept = reader.readBits(startCount);
+    const startIsAccept = new Uint8Array(startCount);
+    for (let i = startCount - 1; i >= 0; i--) {
+      startIsAccept[i] = reader.readBits(1);
+    }
     const transitionCountBits = format === this.FORMAT.PLAIN
       ? reader.readBits(this.SYMBOL_COUNT_FIELD_BITS)
       : 0;
@@ -1075,7 +1023,6 @@ export class NFASerializer {
   }
 
   static _readPackedBody(nfa, reader, symbolCount, stateBits) {
-    if (symbolCount < 1) throw new Error('symbolCount must be at least 1');
     for (let stateId = 0; reader.remainingBits() >= symbolCount; stateId++) {
       const activeMask = reader.readBits(symbolCount);
       for (let mask = activeMask, value = 1; mask; mask >>>= 1, value++) {
@@ -1437,10 +1384,14 @@ class RegexToNFABuilder {
 
     if (max === null) {
       // Unbounded: can optionally match more copies with a self-loop.
+      // Route exits through a fresh state so acceptId has no outgoing edges.
       const inner = this._buildNode(child);
+      const exitId = this._nfa.addState();
       this._nfa.addEpsilon(result.acceptId, inner.startId);  // Optionally enter loop
+      this._nfa.addEpsilon(result.acceptId, exitId);         // Skip loop
       this._nfa.addEpsilon(inner.acceptId, inner.startId);   // Loop for more
-      this._nfa.addEpsilon(inner.acceptId, result.acceptId); // Exit loop back to accept
+      this._nfa.addEpsilon(inner.acceptId, exitId);          // Exit loop
+      result = this._newFragment(result.startId, exitId);
     } else {
       // Bounded: append (max - min) optional copies.
       for (let i = min; i < max; i++) {
@@ -1458,6 +1409,12 @@ class RegexToNFABuilder {
 export class JavascriptNFABuilder {
   constructor(definition, numValues, valueOffset = 0, multiSegment = false) {
     const { startState, transition, accept, maxDepth } = definition;
+    if (typeof transition !== 'function') {
+      throw new Error('State machine spec must provide a transition function');
+    }
+    if (typeof accept !== 'function') {
+      throw new Error('State machine spec must provide an accept function');
+    }
     this._startState = startState;
     this._transitionFn = transition;
     this._acceptFn = accept;
@@ -1495,10 +1452,14 @@ export class JavascriptNFABuilder {
 
     const startStateStrs = this._generateStartStatesFromValue(this._startState);
     for (const startStateStr of startStateStrs) {
+      if (stateStrToIndex.has(startStateStr)) continue;
       const index = addState(startStateStr, acceptFn(startStateStr));
       currentLevel.push(index);
       nfa.addStartId(index);
     }
+
+    const symbols = NFA.Symbol.all(this._numValues);
+    const breakSymbol = this._multiSegment ? segmentBreakSymbol(this._numValues) : null;
 
     while (currentLevel.length) {
       let nextLevel = [];
@@ -1517,11 +1478,11 @@ export class JavascriptNFABuilder {
             nfa.addTransition(index, targetIndex, symbol);
           }
         };
-        for (let value = 1; value <= this._numValues; value++) {
-          addTransitions(value + this._valueOffset, new NFA.Symbol(value));
+        for (const symbol of symbols) {
+          addTransitions(symbol.value + this._valueOffset, symbol);
         }
-        if (this._multiSegment) {
-          addTransitions(SEGMENT_BREAK, segmentBreakSymbol(this._numValues));
+        if (breakSymbol) {
+          addTransitions(SEGMENT_BREAK, breakSymbol);
         }
       }
       currentLevel = nextLevel;

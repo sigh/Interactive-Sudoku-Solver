@@ -997,7 +997,7 @@ await runTest('remapStates should reorder states', () => {
   expectAccepts(nfa, [1, 2], 'should still accept valid input after remap');
 });
 
-await runTest('remapStates should remove states with undefined mapping', () => {
+await runTest('remapStates should remove states with REMOVE_STATE mapping', () => {
   // Build: state0 --[1]--> state1, state0 --[2]--> state2 (accepting)
   const nfa = new NFA();
   nfa.addState();
@@ -1009,12 +1009,32 @@ await runTest('remapStates should remove states with undefined mapping', () => {
   nfa.addTransition(0, 2, Symbol(2));
   nfa.seal();
 
-  // Remove state1 by mapping it to undefined
-  nfa.remapStates([0, undefined, 1]);
+  // Remove state1 by mapping it to NFA.REMOVE_STATE
+  nfa.remapStates([0, NFA.REMOVE_STATE, 1]);
 
   assert.equal(nfa.numStates(), 2, 'should have 2 states after removal');
+  assert.deepEqual(
+    nfa.getTransitions(0).map(t => ({ symbol: t.symbol.value, state: t.state })),
+    [{ symbol: 2, state: 1 }],
+    'removed transition should be dropped cleanly');
   expectAccepts(nfa, [2], 'should still accept valid input');
   expectRejects(nfa, [1], 'transition to removed state should be gone');
+});
+
+await runTest('remapStates should clear empty transition slots and shrink numSymbols', () => {
+  const nfa = new NFA();
+  nfa.addState();  // 0: start & accept
+  nfa.addState();  // 1: dead
+  nfa.addStartId(0);
+  nfa.addAcceptId(0);
+  nfa.addTransition(0, 1, Symbol(9));
+  nfa.seal();
+
+  nfa.removeDeadStates();
+
+  assert.equal(nfa.numStates(), 1);
+  assert.equal(nfa.hasTransitions(0), false, 'state with all transitions dropped should report hasTransitions=false');
+  assert.equal(nfa.numSymbols(), 0, 'numSymbols should shrink when high-symbol transitions are removed');
 });
 
 await runTest('remapStates should merge states', () => {
@@ -1603,8 +1623,8 @@ await runTest('optimizeNFA should merge equivalent states', () => {
 });
 
 await runTest('optimizeNFA with allStatesAreReachable should skip forward reachability', () => {
-  // When allStatesAreReachable is true, forward dead state removal is skipped.
-  // This tests that the option works correctly.
+  // When allStatesAreReachable is true, forward reachability is skipped,
+  // while backward dead-end removal still runs.
   const nfa = new NFA();
   nfa.addState();  // 0: start
   nfa.addState();  // 1: dead-end
@@ -1615,7 +1635,7 @@ await runTest('optimizeNFA with allStatesAreReachable should skip forward reacha
   nfa.addTransition(0, 2, Symbol(2));
   nfa.seal();
 
-  optimizeNFA(nfa);
+  optimizeNFA(nfa, { allStatesAreReachable: true });
 
   // Dead-end state 1 should still be removed (backward reachability still runs).
   assert.equal(nfa.numStates(), 2, 'dead-end should still be removed via backward pass');
@@ -1623,11 +1643,12 @@ await runTest('optimizeNFA with allStatesAreReachable should skip forward reacha
 
 await runTest('nfaToJavascriptSpec should generate valid code for thermo-like NFA', () => {
   const spec = {
-    startExpression: '0',
-    transitionBody: 'return value > state ? value : null;',
-    acceptBody: 'return true;'
+    startState: 0,
+    transition: (state, value) => value > state ? value : undefined,
+    accept: () => true,
   };
   const nfa = javascriptSpecToNFA(spec, 9);
+  assert.equal(nfa.numStates(), 10, 'thermo NFA should have 10 states (0..9)');
   const jsCode = nfaToJavascriptSpec(nfa);
 
   // Should contain the expected structure.
@@ -1635,9 +1656,14 @@ await runTest('nfaToJavascriptSpec should generate valid code for thermo-like NF
   assert.ok(jsCode.includes('function transition'), 'should have transition function');
   assert.ok(jsCode.includes('function accept'), 'should have accept function');
 
-  // Round-trip: recompile and check equivalence.
-  const nfa2 = javascriptSpecToNFA(jsCode, 9);
+  // Round-trip: recompile the way the worker does and check equivalence.
+  const parsed = new Function(
+    `let maxDepth; ${jsCode}\nreturn { startState, transition, accept, maxDepth };`
+  )();
+  const nfa2 = javascriptSpecToNFA(parsed, 9);
   assert.equal(nfa.numStates(), nfa2.numStates(), 'round-trip should preserve state count');
+  expectAccepts(nfa2, [1, 4, 9], 'strictly increasing sequence should accept');
+  expectRejects(nfa2, [4, 2], 'decreasing sequence should reject');
 });
 
 await runTest('nfaToJavascriptSpec should handle empty NFA', () => {
@@ -1779,6 +1805,101 @@ await runTest('nfaToJavascriptSpec emits [SEGMENT_BREAK] and round-trips', () =>
       'recompiled spec should match original on ' +
       seq.map(x => x === SEGMENT_BREAK ? 'BREAK' : x).join(','));
   }
+});
+
+await runTest('regex optional/bounded quantifier wrapping trailing star/plus should not skip prefix', () => {
+  const optStar = regexToNFA('(12*)?', 9);
+  expectAccepts(optStar, [], 'empty should accept');
+  expectAccepts(optStar, [1], 'prefix alone should accept');
+  expectAccepts(optStar, [1, 2, 2], 'prefix plus trailing star should accept');
+  expectRejects(optStar, [2], 'must not enter trailing star without prefix');
+  expectRejects(optStar, [2, 2], 'must not loop trailing star without prefix');
+
+  const boundedPlus = regexToNFA('(12+){0,2}', 9);
+  expectAccepts(boundedPlus, [], 'zero copies should accept');
+  expectAccepts(boundedPlus, [1, 2], 'one copy should accept');
+  expectAccepts(boundedPlus, [1, 2, 2, 1, 2], 'two copies should accept');
+  expectRejects(boundedPlus, [2], 'must not enter trailing plus without prefix');
+  expectRejects(boundedPlus, [1, 2, 2, 2, 1], 'second copy needs trailing 2');
+
+  const withSuffix = regexToNFA('(12*)?3', 9);
+  expectAccepts(withSuffix, [3], 'skipped group followed by suffix should accept');
+  expectAccepts(withSuffix, [1, 2, 3], 'matched group followed by suffix should accept');
+  expectRejects(withSuffix, [2, 3], 'must not match trailing star without 1 before suffix');
+});
+
+await runTest('NFASerializer should round-trip when all states are start states (power-of-2 count)', () => {
+  for (const numStates of [2, 4]) {
+    const nfa = new NFA();
+    for (let i = 0; i < numStates; i++) {
+      nfa.addState();
+      nfa.addStartId(i);
+    }
+    nfa.addAcceptId(numStates - 1);
+    for (let i = 0; i < numStates - 1; i++) {
+      nfa.addTransition(i, i + 1, Symbol(1));
+    }
+    nfa.seal();
+
+    const restored = NFASerializer.deserialize(NFASerializer.serialize(nfa));
+    assert.equal(restored.getStartIds().size, numStates);
+    expectAccepts(restored, [], 'accepting start state should accept empty');
+    expectAccepts(restored, Array(numStates - 1).fill(1), 'full path should accept');
+    expectRejects(restored, Array(numStates).fill(1), 'path past end should reject');
+  }
+});
+
+await runTest('NFASerializer should round-trip more than 32 start states', () => {
+  const startCount = 35;
+  const nfa = new NFA();
+  for (let i = 0; i < startCount; i++) {
+    nfa.addState();
+    nfa.addStartId(i);
+  }
+  // Only start states 1 and 33 are accepting (index 33 wraps mod 32 to 1 in 32-bit shifts).
+  nfa.addAcceptId(1);
+  nfa.addAcceptId(33);
+  nfa.seal();
+
+  const restored = NFASerializer.deserialize(NFASerializer.serialize(nfa));
+  assert.equal(restored.getStartIds().size, startCount);
+  assert.equal(restored.isAccepting(0), false, 'start state 0 should not be accepting');
+  assert.equal(restored.isAccepting(1), true, 'start state 1 should be accepting');
+  assert.equal(restored.isAccepting(32), false, 'start state 32 should not be accepting');
+  assert.equal(restored.isAccepting(33), true, 'start state 33 should be accepting');
+  assert.equal(restored.isAccepting(34), false, 'start state 34 should not be accepting');
+});
+
+await runTest('NFASerializer._writeHeader should reject transitionCountBits overflow', () => {
+  assert.throws(
+    () => NFASerializer._writeHeader({ writeBits() {} }, {
+      format: NFASerializer.FORMAT.PLAIN,
+      symbolCount: 2,
+      stateBits: 4,
+      startCount: 1,
+      startIsAccept: new Uint8Array(1),
+      acceptCount: 0,
+      transitionCountBits: 16,
+    }),
+    /Transition count bit width/i);
+});
+
+await runTest('JavascriptNFABuilder should deduplicate start states and validate spec functions', () => {
+  const builder = new JavascriptNFABuilder({
+    startState: [{ a: 1, b: 2 }, { b: 2, a: 1 }],
+    transition: () => undefined,
+    accept: () => true,
+  }, 4);
+  const nfa = builder.build();
+  assert.equal(nfa.numStates(), 1, 'equivalent start states should be deduplicated');
+  assert.equal(nfa.getStartIds().size, 1);
+
+  assert.throws(
+    () => javascriptSpecToNFA({ startState: 0, accept: () => true }, 4),
+    /transition function/i);
+  assert.throws(
+    () => javascriptSpecToNFA({ startState: 0, transition: () => undefined }, 4),
+    /accept function/i);
 });
 
 logSuiteComplete('NFA builder');

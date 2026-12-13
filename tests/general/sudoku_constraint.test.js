@@ -1202,8 +1202,13 @@ logSuiteComplete('fnToBinaryKey');
 const { encodedNFAToJsSpec } = await import('../../js/sudoku_constraint.js');
 
 await runTest('NFA.serialize and makeFromArgs round-trip with named groups', () => {
-  const spec = '(1)(2|3)';
+  const spec = {
+    startState: 0,
+    transition: (s, v) => (s === 0 && v === 1) ? 1 : (s === 1 && (v === 2 || v === 3)) ? 2 : undefined,
+    accept: (s) => s === 2,
+  };
   const encodedNFA = SudokuConstraint.NFA.encodeSpec(spec, 9);
+  assert.ok(encodedNFA.length > 0);
 
   // Create constraints with different names.
   const c1 = new SudokuConstraint.NFA(encodedNFA, 'alpha', 'R1C1', 'R1C2');
@@ -1227,8 +1232,13 @@ await runTest('NFA.serialize and makeFromArgs round-trip with named groups', () 
 });
 
 await runTest('encodedNFAToJsSpec converts encoded NFA to JS spec', () => {
-  const spec = '(1|2)(3)';
+  const spec = {
+    startState: 0,
+    transition: (s, v) => (s === 0 && (v === 1 || v === 2)) ? 1 : (s === 1 && v === 3) ? 2 : undefined,
+    accept: (s) => s === 2,
+  };
   const encodedNFA = SudokuConstraint.NFA.encodeSpec(spec, 9);
+  assert.ok(encodedNFA.length > 0);
   const jsSpec = encodedNFAToJsSpec(encodedNFA);
   assert.ok(jsSpec);
   assert.equal(typeof jsSpec, 'string');
@@ -1290,7 +1300,11 @@ await runTest('And accepts Pairwise (Pair)', () => {
 });
 
 await runTest('And accepts StateMachine (NFA)', () => {
-  const enc = SudokuConstraint.NFA.encodeSpec('(1|2)', 9);
+  const enc = SudokuConstraint.NFA.encodeSpec({
+    startState: 0,
+    transition: (s, v) => (s === 0 && (v === 1 || v === 2)) ? 1 : undefined,
+    accept: (s) => s === 1,
+  }, 9);
   assert.doesNotThrow(
     () => new SudokuConstraint.And([new SudokuConstraint.NFA(enc, 'g', 'R1C1')]));
 });
