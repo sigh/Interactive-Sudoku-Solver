@@ -26,7 +26,7 @@ const makeExclusionGroupId = (coeffGroupIndex, exclusionGroupIndex, coeff) => {
 
 // Shared scratch buffers so enforcement doesn't allocate at runtime.
 let cellIndexScratch = new Uint16Array(0);
-let seenMinMaxsBuffer = new Uint32Array(GEOMETRY_MAX.numGridCells);
+let seenMinMaxsBuffer = new Uint32Array(0);
 const exclusionIdsBuffer = new Int16Array(3);
 const reversedCellsBuffer = new Uint16Array(3);
 // Buffers sized to 2 and 3 for _enforceFewRemainingCells() so downstream
@@ -471,6 +471,8 @@ export class Sum extends SudokuConstraintHandler {
     //  looks sensible).
     let numReversed = 0;
 
+    const reverse = this._sumData.lookupTables.reverse;
+    const reverseOffset = this._sumData.numValues + 1;
     let j = 0;
     const cells = this.cells;
     for (let i = 0; i < cells.length; i++) {
@@ -482,8 +484,8 @@ export class Sum extends SudokuConstraintHandler {
         cellBuffer[j] = c;
         // A negative exclusionGroupId means that the coefficient is negative.
         if (exclusionGroupId < 0) {
-          grid[c] = this._sumData.lookupTables.reverse[v];
-          targetSum += (this._sumData.numValues + 1);
+          grid[c] = reverse[v];
+          targetSum += reverseOffset;
           reversedCellsBuffer[numReversed++] = c;
         }
         if (++j === numUnfixed) break;
@@ -500,7 +502,7 @@ export class Sum extends SudokuConstraintHandler {
     // Un-reverse the reversed cells.
     for (let i = 0; i < numReversed; i++) {
       const c = reversedCellsBuffer[i];
-      grid[c] = this._sumData.lookupTables.reverse[grid[c]];
+      grid[c] = reverse[grid[c]];
     }
 
     return result;

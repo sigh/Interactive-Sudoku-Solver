@@ -321,8 +321,9 @@ export class CandidateSelector {
 
     // Swap cellOffset into the next position, so that it will be processed
     // next.
-    [cellOrder[cellOffset], cellOrder[frontOffset]] =
-      [cellOrder[frontOffset], cellOrder[cellOffset]];
+    const tmp = cellOrder[cellOffset];
+    cellOrder[cellOffset] = cellOrder[frontOffset];
+    cellOrder[frontOffset] = tmp;
     frontOffset++;
     cellOffset++;
 
@@ -346,8 +347,9 @@ export class CandidateSelector {
       const v = grid[cellOrder[cellOffset]];
       if ((v & (v - 1)) === 0) {
         if (v === 0) return 0;
-        [cellOrder[cellOffset], cellOrder[frontOffset]] =
-          [cellOrder[frontOffset], cellOrder[cellOffset]];
+        const swap = cellOrder[cellOffset];
+        cellOrder[cellOffset] = cellOrder[frontOffset];
+        cellOrder[frontOffset] = swap;
         frontOffset++;
       }
       cellOffset++;
@@ -659,6 +661,7 @@ class CandidateFinderSet {
     for (let i = 0; i < numSearchCells; i++) indexesByCell.push([]);
     this._indexesByCell = indexesByCell;
     this._marked = null;
+    this._markId = 1;
   }
 
   initialize(gridState) {
@@ -676,7 +679,8 @@ class CandidateFinderSet {
         indexesByCell[cell].push(i);
       }
     }
-    this._marked = new Uint8Array(finders.length);
+    this._marked = new Uint16Array(finders.length);
+    this._markId = 1;
     this.initialized = true;
   }
 
@@ -685,16 +689,19 @@ class CandidateFinderSet {
   }
 
   getAndMark(index) {
-    this._marked[index] = 1;
+    this._marked[index] = this._markId;
     return this._finders[index];
   }
 
   isMarked(index) {
-    return this._marked[index];
+    return this._marked[index] === this._markId;
   }
 
   clearMarks() {
-    this._marked.fill(0);
+    if (++this._markId === 0xffff) {
+      this._marked.fill(0);
+      this._markId = 1;
+    }
   }
 }
 

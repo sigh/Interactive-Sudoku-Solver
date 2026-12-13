@@ -43,7 +43,11 @@ const unionShardRoots = (roots, offset, cellA, cellB) => {
   }
   if (rootA === rootB) return false;
   // Keep roots monotonic so shard member lists can be rebuilt in cell order.
-  if (rootB < rootA) [rootA, rootB] = [rootB, rootA];
+  if (rootB < rootA) {
+    const tmp = rootA;
+    rootA = rootB;
+    rootB = tmp;
+  }
   roots[offset + rootB] = rootA;
   return true;
 };
@@ -828,8 +832,9 @@ export class ChaosConstruction extends SudokuConstraintHandler {
     const dirtyRegionsMask = this._connectivityDirtyRegionsMask;
     if (!dirtyRegionsMask) return true;
 
-    shardMasks.set(
-      grid.subarray(regionCellOffset, regionCellOffset + numGridCells));
+    for (let i = 0; i < numGridCells; i++) {
+      shardMasks[i] = grid[regionCellOffset + i];
+    }
     // Seed live fixed weights from the scan; the helpers keep them current as
     // the pass fixes more shards, replacing the old per-region rescan.
     for (let region = 0; region < this._numRegions; region++) {
@@ -1252,17 +1257,20 @@ export class ChaosArrow extends SudokuConstraintHandler {
     while (lengths) {
       const lengthBit = lengths & -lengths;
       lengths ^= lengthBit;
-      runSupportMasks[LookupTables.toValue(lengthBit) - 1] |= regionBit;
+      runSupportMasks[LookupTables.toIndex(lengthBit)] |= regionBit;
     }
   }
 
   _updateMultiArmRunSupport(controlMask, regionBit, maxControlLength) {
     // For multi-arm arrows, the control is the total run length across all
     // arms, with the shared start cell counted once.
+    const numArms = this._regionArms.length;
+    const armLengthMasks = this._armLengthMasks;
+    const armRunSupportMasks = this._armRunSupportMasks;
     let totalMin = 0;
     let totalMax = 0;
-    for (let armIndex = 0; armIndex < this._regionArms.length; armIndex++) {
-      const lengthMask = this._armLengthMasks[armIndex];
+    for (let armIndex = 0; armIndex < numArms; armIndex++) {
+      const lengthMask = armLengthMasks[armIndex];
       const minLength = LookupTables.minValue(lengthMask);
       const maxLength = LookupTables.maxValue(lengthMask);
       totalMin += minLength;
@@ -1278,13 +1286,13 @@ export class ChaosArrow extends SudokuConstraintHandler {
     if (!supportedControlMask) return;
     this._supportedControlMask |= supportedControlMask;
 
-    for (let armIndex = 0; armIndex < this._regionArms.length; armIndex++) {
-      let lengths = this._armLengthMasks[armIndex];
+    for (let armIndex = 0; armIndex < numArms; armIndex++) {
+      let lengths = armLengthMasks[armIndex];
       const minLength = LookupTables.minValue(lengths);
       const maxLength = LookupTables.maxValue(lengths);
       const otherMin = totalMin - minLength;
       const otherMax = totalMax - maxLength;
-      const runSupportMasks = this._armRunSupportMasks[armIndex];
+      const runSupportMasks = armRunSupportMasks[armIndex];
       while (lengths) {
         const lengthBit = lengths & -lengths;
         lengths ^= lengthBit;
@@ -1304,12 +1312,16 @@ export class ChaosArrow extends SudokuConstraintHandler {
     const maxControlLength = LookupTables.maxValue(controlMask);
     const shardState = this._regionShardState;
     const regionCellOffset = this._regionCellOffset;
-    const startRoot = shardState.findRoot(grid, this._regionArms[0][0] - regionCellOffset);
-    let regions = grid[this._regionArms[0][0]];
+    const arms = this._regionArms;
+    const numArms = arms.length;
+    const armMinLengths = this._armMinLengths;
+    const armLengthMasks = this._armLengthMasks;
+    const startRoot = shardState.findRoot(grid, arms[0][0] - regionCellOffset);
+    let regions = grid[arms[0][0]];
     // Same-shard prefixes are already forced to share a region. Their region
     // mask intersection gives a lower bound and removes impossible labels up front.
-    for (let armIndex = 0; armIndex < this._regionArms.length; armIndex++) {
-      const regionArm = this._regionArms[armIndex];
+    for (let armIndex = 0; armIndex < numArms; armIndex++) {
+      const regionArm = arms[armIndex];
       let minLength = 1;
       let minRegionMask = grid[regionArm[0]];
       while (minLength < regionArm.length
@@ -1317,7 +1329,7 @@ export class ChaosArrow extends SudokuConstraintHandler {
         minRegionMask &= grid[regionArm[minLength]];
         minLength++;
       }
-      this._armMinLengths[armIndex] = minLength;
+      armMinLengths[armIndex] = minLength;
       regions &= minRegionMask;
     }
 
@@ -1326,11 +1338,11 @@ export class ChaosArrow extends SudokuConstraintHandler {
       regions ^= regionBit;
 
       let supported = true;
-      for (let armIndex = 0; armIndex < this._regionArms.length; armIndex++) {
+      for (let armIndex = 0; armIndex < numArms; armIndex++) {
         const lengthMask = this._lengthMaskForRegion(
-          grid, this._regionArms[armIndex], regionBit, maxControlLength,
-          this._armMinLengths[armIndex]);
-        this._armLengthMasks[armIndex] = lengthMask;
+          grid, arms[armIndex], regionBit, maxControlLength,
+          armMinLengths[armIndex]);
+        armLengthMasks[armIndex] = lengthMask;
         if (!lengthMask) {
           supported = false;
           break;
@@ -1338,7 +1350,7 @@ export class ChaosArrow extends SudokuConstraintHandler {
       }
       if (!supported) continue;
 
-      if (this._regionArms.length === 1) {
+      if (numArms === 1) {
         this._updateSingleArmRunSupport(controlMask, regionBit);
       } else {
         this._updateMultiArmRunSupport(controlMask, regionBit, maxControlLength);
@@ -1350,12 +1362,17 @@ export class ChaosArrow extends SudokuConstraintHandler {
     // Apply the supported run lengths back to CC candidates, and persist any
     // newly forced prefixes into the shared shard state.
     const regionCellOffset = this._regionCellOffset;
-    for (let armIndex = 0; armIndex < this._regionArms.length; armIndex++) {
-      const arm = this._regionArms[armIndex];
-      const runSupportMasks = this._armRunSupportMasks[armIndex];
+    const arms = this._regionArms;
+    const numArms = arms.length;
+    const armMinLengths = this._armMinLengths;
+    const armRunSupportMasks = this._armRunSupportMasks;
+    for (let armIndex = 0; armIndex < numArms; armIndex++) {
+      const arm = arms[armIndex];
+      const runSupportMasks = armRunSupportMasks[armIndex];
 
       let minSupportedLength = 0;
-      for (let i = this._armMinLengths[armIndex] - 1; i < arm.length; i++) {
+      const appliedCount = armMinLengths[armIndex];
+      for (let i = appliedCount - 1; i < arm.length; i++) {
         if (runSupportMasks[i]) {
           minSupportedLength = i + 1;
           break;
@@ -1363,7 +1380,6 @@ export class ChaosArrow extends SudokuConstraintHandler {
       }
       if (!minSupportedLength) return false;
 
-      const appliedCount = this._armMinLengths[armIndex];
       if (this._canMergeRegionShards && minSupportedLength > appliedCount) {
         const startCell = arm[0] - regionCellOffset;
         for (let i = appliedCount; i < minSupportedLength; i++) {
@@ -1408,8 +1424,9 @@ export class ChaosArrow extends SudokuConstraintHandler {
     const controlCell = this._controlCell;
     let controlMask = grid[controlCell];
     this._supportedControlMask = 0;
-    for (const runSupportMasks of this._armRunSupportMasks) {
-      runSupportMasks.fill(0);
+    const armRunSupportMasks = this._armRunSupportMasks;
+    for (let i = 0; i < armRunSupportMasks.length; i++) {
+      armRunSupportMasks[i].fill(0);
     }
 
     const offset = this._offset;
@@ -1485,14 +1502,13 @@ export class ChaosArrow extends SudokuConstraintHandler {
 }
 
 export class ChaosCount extends SudokuConstraintHandler {
+  static _scratchRegionCells = new Uint16Array(0);
+
   constructor(controlCell, regionCells, regionCellOffset, offset) {
     super([controlCell, ...regionCells]);
     this._controlCell = controlCell;
     this._regionCells = Uint16Array.from(regionCells);
     this._regionCellOffset = regionCellOffset;
-    // Single-function scratch (only enforceConsistency): named by size, not role,
-    // and aliased to a descriptive local at the use site.
-    this._scratchRegionCells0 = new Uint16Array(regionCells.length);
     this._regionShardMergePairs = null;
     this._regionShardState = null;
     this._firstCellEnclosed = false;
@@ -1513,6 +1529,9 @@ export class ChaosCount extends SudokuConstraintHandler {
     const regionCellOffset = this._regionCellOffset;
     const maxCount = Math.min(geometry.numValues + this._offset, this._regionCells.length);
     this._maxCount = maxCount;
+    if (ChaosCount._scratchRegionCells.length < this._regionCells.length) {
+      ChaosCount._scratchRegionCells = new Uint16Array(this._regionCells.length);
+    }
 
     const regionCells = this._regionCells;
     const graph = geometry.cellGraph();
@@ -1554,7 +1573,7 @@ export class ChaosCount extends SudokuConstraintHandler {
     const firstRegionMask = grid[firstRegionCell];
     let supportedInternalControlMask = 0;
     let supportedFirstRegionMask = 0;
-    const supportedRegionCellMasks = this._scratchRegionCells0;
+    const supportedRegionCellMasks = ChaosCount._scratchRegionCells;
     let regionCellSupportInitialized = false;
     let allRegionCellsSupported = false;
     let regionValues = firstRegionMask;
@@ -1611,7 +1630,7 @@ export class ChaosCount extends SudokuConstraintHandler {
         continue;
       }
       if (!regionCellSupportInitialized) {
-        supportedRegionCellMasks.fill(0);
+        for (let i = 1; i < numRegionCells; i++) supportedRegionCellMasks[i] = 0;
         regionCellSupportInitialized = true;
       }
 
@@ -1639,7 +1658,7 @@ export class ChaosCount extends SudokuConstraintHandler {
     }
 
     if (!allRegionCellsSupported) {
-      for (let i = 1; i < regionCells.length; i++) {
+      for (let i = 1; i < numRegionCells; i++) {
         const regionCell = regionCells[i];
         const cellMask = grid[regionCell];
         const supportedMask = supportedRegionCellMasks[i] & cellMask;

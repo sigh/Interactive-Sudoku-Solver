@@ -157,7 +157,9 @@ this interface:
   can be marked non-essential and skipped in some fixed-value propagation.
 
 Handler classes are defined across [handlers.js](handlers.js),
-[sum_handler.js](sum_handler.js), and [nfa_handler.js](nfa_handler.js).
+[sum_handler.js](sum_handler.js), [nfa_handler.js](nfa_handler.js),
+[connected_handler.js](connected_handler.js), and
+[chaos_handler.js](chaos_handler.js).
 
 ### State Model
 
@@ -262,15 +264,29 @@ there for any new state-allocating handler.
 `enforceConsistency` is the hot loop of the solver — it runs millions of
 times. Follow these rules:
 
-- **No allocations.** Never create arrays, objects, or closures inside
-  `enforceConsistency`. Reuse `static` typed-array scratch buffers (shared
-  across instances) or instance fields set in constructor/`initialize`.
-  For variable-length static scratch (sized by cell/group count), start
-  empty (`new Uint16Array(0)`) and grow lazily in `initialize` rather than
-  pre-allocating worst-case grid capacities.
+- **No allocations; prefer lazy `static` typed-array scratch.** Never create
+  arrays, objects, closures, or `.subarray()`/`.slice()` views inside
+  `enforceConsistency`. For non-reentrant handlers, reuse `static` typed-array
+  scratch buffers rather than per-instance buffers: start variable-length
+  scratch empty (`new Uint16Array(0)`) and grow lazily in `initialize` rather
+  than pre-allocating `GEOMETRY_MAX`. Re-entrant composites (`Or`) must use
+  `scratchPool` from `postInitialize`.
+- **Keep hot data flat and typed.** Preserve `this.cells` as a `Uint16Array`
+  (never reassign it to a plain `Array`), and store hot internal cell/value
+  lists as flat typed arrays or CSR (`offsets` + `entries`) rather than nested
+  JS arrays. Prefer `stateAllocator.allocateBit()` over `allocate([0])` for
+  single-bit branch flags.
+- **Write V8-friendly hot loops.** Always iterate `this.cells` and typed arrays
+  with indexed `for (let i = 0; i < len; i++)` — never `for...of`, `.forEach`,
+  or `.reduce` (12×–30× slower on typed arrays). Hoist invariant `this.*` fields
+  to locals, use `const tmp` swaps (not `[a, b] = [b, a]`), use
+  `insertionSortInts` for tiny arrays instead of `Array.sort`, and operate
+  directly on `Uint32Array` words instead of `BitSet` wrappers or `BigInt`.
 - **Only call `addForCell` when the cell actually changed.** Gate every call.
   Unconditional `addForCell` causes cascading redundant handler invocations,
-  and omitting `addForCell` is valid when extra propagation hurts search.
+  and omitting `addForCell` is valid when extra propagation hurts search — add
+  a brief comment when omitting it on only a subset of a handler's writes so
+  intentional omissions stay distinct from oversights.
 - **Separate correctness from pruning and speculative guards.** Correctness
   bugs are wrong answers (accepting invalid solutions, rejecting valid ones)
   or crashes/overflows on reachable states. Missing propagation is a
@@ -282,14 +298,19 @@ times. Follow these rules:
   (only when `grid[c] & value` is true).
 - **Exit early when already satisfied.** Check for trivially-met conditions
   before doing expensive work (e.g., all values fixed, sum already in range).
-- **Use `LookupTables`** for anything derivable from a bitmask (sum, min/max,
-  reverse). Index them directly with the bitmask — no loops needed.
+- **Use `LookupTables`, `Math.clz32`, and `countOnes16bit`.** Index
+  `LookupTables` directly for derived mask properties (`sum`, `rangeInfo`,
+  `reverse`, binary keys); use `LookupTables.toIndex` (`31 - Math.clz32`) and
+  SWAR `countOnes16bit` instead of loops or ad-hoc tables.
 
 ### Reference Implementations
 
 - `House` — general reference for a propagating handler with `exclusionCells`.
 - `BinaryConstraint` — simplest non-trivial handler that reads and writes
   only its own cells.
+- `ConnectedValues` ([connected_handler.js](connected_handler.js)) — reference
+  for lazy `static` scratch, flat sentinel neighbor tables, and branchless
+  hot-loop scans.
 - `GivenCandidates` — initialize-only handler (no `enforceConsistency`).
 
 ## Constraint Propagation

@@ -1377,19 +1377,24 @@ class PropagationQueue {
 
   // Enqueue indexes to the back of the queue.
   _enqueueIndexes(indexes, ignore) {
+    const ll = this._linkedList;
+    let head = this._head;
+    let tail = this._tail;
     const numHandlers = indexes.length;
     for (let j = 0; j < numHandlers; j++) {
       const i = indexes[j];
-      if (i === ignore || this._linkedList[i] !== -2) continue;
+      if (i === ignore || ll[i] !== -2) continue;
 
-      if (this._head === -1) {
-        this._head = i;
+      if (head === -1) {
+        head = i;
       } else {
-        this._linkedList[this._tail] = i;
+        ll[tail] = i;
       }
-      this._tail = i;
-      this._linkedList[i] = -1;
+      tail = i;
+      ll[i] = -1;
     }
+    this._head = head;
+    this._tail = tail;
   }
 
   // Push an index to the front of the queue.

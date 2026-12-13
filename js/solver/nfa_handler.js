@@ -84,6 +84,8 @@ export const compressNFA = (nfa) => {
 // compiled NFA across the cells' candidate sets to prune unsupported values.
 // See handler_docs/nfa.md for the full algorithm.
 export class NFAConstraint extends SudokuConstraintHandler {
+  static _scratchWords = new Uint32Array(0);
+
   constructor(segments, cnfa) {
     super(segments.flat());
     this._cnfa = cnfa;
@@ -97,14 +99,13 @@ export class NFAConstraint extends SudokuConstraintHandler {
       if (i > 0) steps.push(-1);
       for (const cell of segment) steps.push(cell);
     });
-    this._steps = steps;
+    this._steps = Int16Array.from(steps);
 
     // Flat word array holding the layers: layer i (the set of states after i
     // steps) is words [i * layerSize, (i + 1) * layerSize).
     const layerSize = cnfa.startingStates.words.length;
     this._layerSize = layerSize;
     this._layerWords = new Uint32Array((steps.length + 1) * layerSize);
-    this._scratchWords = new Uint32Array(layerSize);
 
     // Memo of the last successful call (handler_docs/nfa.md §8): each step's
     // values on return, for which `_layerWords` holds the filtered layers.
@@ -121,6 +122,9 @@ export class NFAConstraint extends SudokuConstraintHandler {
       throw new InvalidConstraintError(
         `NFA has ${this._cnfa.numSymbols} symbols but requires ` +
         `${geometry.numValues + 1} symbols. Ensure the NFA is compiled as multiSegment.`);
+    }
+    if (NFAConstraint._scratchWords.length < this._layerSize) {
+      NFAConstraint._scratchWords = new Uint32Array(this._layerSize);
     }
     // The segment break is the symbol just past the real values (see nfa_builder's
     // segmentBreakSymbol), so its mask bit is numValues.
@@ -142,7 +146,7 @@ export class NFAConstraint extends SudokuConstraintHandler {
     const layerWords = this._layerWords;
     const layerSize = this._layerSize;
     const memoValues = this._memoValues;
-    const scratchWords = this._scratchWords;
+    const scratchWords = NFAConstraint._scratchWords;
 
     // The memo is reusable if no cell gained a value since (e.g. by a
     // backtrack). Otherwise, do a full pass.

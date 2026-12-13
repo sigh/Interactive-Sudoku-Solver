@@ -69,13 +69,6 @@ export class ConnectedValues extends SudokuConstraintHandler {
   static _traversalBuffer = new Uint16Array(0);
   static _states = new Uint8Array(0);
 
-  static _ensureScratch(numCells) {
-    if (ConnectedValues._traversalBuffer.length < numCells) {
-      ConnectedValues._traversalBuffer = new Uint16Array(numCells);
-      ConnectedValues._states = new Uint8Array(numCells + 1);
-    }
-  }
-
   // `sets` maps each value set to its exact region size (0/null =
   // unconstrained). Sets are pairwise disjoint; a multi-value set must be
   // the only one.
@@ -106,14 +99,14 @@ export class ConnectedValues extends SudokuConstraintHandler {
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     const minValue = 1 + geometry.valueOffset;
     const maxValue = geometry.numValues + geometry.valueOffset;
-    this._valueMasks = [...this._sets.keys()].map((values) => {
+    this._valueMasks = Uint16Array.from(this._sets.keys(), (values) => {
       if (!values.length || values.some(v => v < minValue || v > maxValue)) {
         throw new InvalidConstraintError(
           'Connected Values values must be valid grid values.');
       }
       return LookupTables.fromOffsetValuesArray(values, geometry.valueOffset);
     });
-    this._sizes = [...this._sets.values()].map(size => size || 0);
+    this._sizes = Uint16Array.from(this._sets.values(), size => size || 0);
     // With multiple sets, a decided cell's candidates must identify one set.
     const numSets = this._valueMasks.length;
     let allSetsMask = 0;
@@ -143,7 +136,10 @@ export class ConnectedValues extends SudokuConstraintHandler {
         'Connected Values must cover the grid or a whole var-cell group.');
     }
     this._neighbors = layerNeighborTable(geometry, cellOffset, numCells);
-    ConnectedValues._ensureScratch(numCells);
+    if (ConnectedValues._traversalBuffer.length < numCells) {
+      ConnectedValues._traversalBuffer = new Uint16Array(numCells);
+      ConnectedValues._states = new Uint8Array(numCells + 1);
+    }
 
     // Disjoint sets need disjoint non-empty regions: sizes (each >= 1) summing
     // past the layer are unsatisfiable.

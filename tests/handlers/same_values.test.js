@@ -298,15 +298,7 @@ await runTest('SameValues should short-circuit after all values are fixed', () =
   const context = new GridTestContext({ gridSize: [1, 9], numValues: 9 });
   const handler = new SameValues([0, 1, 2], [3, 4, 5], [6, 7, 8]);
 
-  const state = {
-    allocate(values) {
-      const offset = context.grid.length;
-      context.grid.push(...values);
-      return offset;
-    }
-  };
-
-  context.initializeHandler(handler, { cellExclusions: uniqueCellExclusions(), state });
+  context.initializeHandler(handler, { cellExclusions: uniqueCellExclusions() });
 
   const grid = applyCandidates(context.grid, {
     0: [1, 2, 3],

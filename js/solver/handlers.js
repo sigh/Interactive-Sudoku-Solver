@@ -8,6 +8,7 @@ const {
   shuffleArray,
   MultiMap,
   sortedArrayCopy,
+  insertionSortInts,
   BitSet
 } = await import('../util.js' + self.VERSION_PARAM);
 const { LookupTables } = await import('./lookup_tables.js' + self.VERSION_PARAM);
@@ -1005,16 +1006,19 @@ export class BinaryConstraint extends SudokuConstraintHandler {
 }
 
 export class BinaryPairwise extends SudokuConstraintHandler {
+  static _prefixCache = new Uint16Array(0);
+  static _allChangedWords = new Uint32Array(0);
+
   constructor(key, ...cells) {
     super(cells);
     this._key = key;
     this._table = null;
+    this._allValues = 0;
     this._isAllDifferent = false;
     this._validCombinationInfo = null;
     this._cellExclusions = null;
     this._enableHiddenSingles = false;
-    this._prefixCache = null;
-    this._allChanged = new BitSet(cells.length || 1);
+    this._changedWordCount = (cells.length + 31) >>> 5;
   }
 
   static DEDUPES = true;
@@ -1140,10 +1144,14 @@ export class BinaryPairwise extends SudokuConstraintHandler {
 
     // The key must be symmetric, so we just need the one table.
     this._table = lookupTables.forBinaryKey(this._key)[0];
+    this._allValues = lookupTables.allValues;
 
-    // Allocate prefix cache for O(n) pairwise constraint enforcement.
-    this._prefixCache = new Uint16Array(this.cells.length + 1);
-    this._prefixCache[0] = lookupTables.allValues;
+    if (BinaryPairwise._prefixCache.length <= this.cells.length) {
+      BinaryPairwise._prefixCache = new Uint16Array(this.cells.length + 1);
+    }
+    if (BinaryPairwise._allChangedWords.length < this._changedWordCount) {
+      BinaryPairwise._allChangedWords = new Uint32Array(this._changedWordCount);
+    }
 
     // A pairwise constraint with fewer than two cells has no pairs to enforce,
     // so it is trivially satisfied. Leave it as a non-all-different no-op.
@@ -1242,11 +1250,13 @@ export class BinaryPairwise extends SudokuConstraintHandler {
     // Forward pass: build prefix[i] = table[v0] & table[v1] & ... & table[v_{i-1}]
     // Backward pass: accumulate suffix while enforcing constraints.
     // For cell i, the valid values are: v_i & prefix[i] & suffix
-    const prefix = this._prefixCache;
+    const prefix = BinaryPairwise._prefixCache;
+    prefix[0] = this._allValues;
 
-    const allChangedWords = this._allChanged.words;
+    const allChangedWords = BinaryPairwise._allChangedWords;
+    const wordCount = this._changedWordCount;
     // Cheaper than `fill` for the typical single word.
-    for (let w = 0; w < allChangedWords.length; w++) allChangedWords[w] = 0;
+    for (let w = 0; w < wordCount; w++) allChangedWords[w] = 0;
     let firstChanged = 0;
 
     while (firstChanged < numCells) {
@@ -1328,6 +1338,7 @@ export class Skyscraper extends SudokuConstraintHandler {
     super(cells);
     this._numVisible = +numVisible;
     this._numValues = 0;
+    this._maxValue = 0;
     this._forwardStates = null;
     this._backwardStates = null;
     this._allStates = null;
@@ -1341,6 +1352,7 @@ export class Skyscraper extends SudokuConstraintHandler {
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     const allValues = HandlerUtil.cellsAllValues(initialGridCells, this.cells);
     this._numValues = LookupTables.maxValue(allValues);
+    this._maxValue = LookupTables.fromValue(this._numValues);
     this._zeroMask = geometry.valueOffset < 0 ? 1 : 0;
     // Can't see more buildings than exist.
     if (this._numVisible > this.cells.length) return false;
@@ -1379,7 +1391,7 @@ export class Skyscraper extends SudokuConstraintHandler {
     const cells = this.cells;
     const target = this._numVisible;
     const numCells = cells.length;
-    const maxValue = LookupTables.fromValue(this._numValues);
+    const maxValue = this._maxValue;
     const zeroMask = this._zeroMask;
 
     // This resets the states for both the forward and backward pass.
@@ -1395,8 +1407,9 @@ export class Skyscraper extends SudokuConstraintHandler {
 
     // All the values in the first cell are valid for visibility === 1.
     // With 0-based values, external 0 (internal 1) doesn't count as visible.
-    forwardStates[0][0] = grid[cells[0]] & ~zeroMask;
-    let firstCellZero = grid[cells[0]] & zeroMask;
+    const v0 = grid[cells[0]];
+    forwardStates[0][0] = v0 & ~zeroMask;
+    let firstCellZero = v0 & zeroMask;
 
     // Forward pass to determine the possible heights for each visibility.
     let lastMaxHeightIndex = numCells - 1;
@@ -1460,6 +1473,8 @@ export class Skyscraper extends SudokuConstraintHandler {
       // calculating the states for backwardStates[i-1].
       const newStates = backwardStates[i - 1];
       const oldStates = forwardStates[i - 1];
+      const cell = cells[i];
+      const cellV = grid[cell];
 
       let valueMask = 0;
       for (let j = 0; j < target; j++) {
@@ -1488,7 +1503,7 @@ export class Skyscraper extends SudokuConstraintHandler {
         //  - Previous states are only valid if they are lower than our maximum
         //    value.
         if (j > 0) {
-          const visibleCurrentState = currentState & grid[cells[i]];
+          const visibleCurrentState = currentState & cellV;
           const maxS = LookupTables.maxValue(visibleCurrentState);
           // NOTE: maxS === 0 => validStates === 0
           const validStates = oldStates[j - 1] & (((1 << maxS) - 1) >> 1);
@@ -1505,12 +1520,14 @@ export class Skyscraper extends SudokuConstraintHandler {
       // If the first cell could be zero, cell 1's backward-validated
       // values are valid as the first visible building.
       if (firstCellZero && i === 1) {
-        const cell1Start = backwardStates[1][0] & grid[cells[1]];
+        const cell1Start = backwardStates[1][0] & cellV;
         if (cell1Start) valueMask |= cell1Start;
         else firstCellZero = 0;
       }
 
-      if (!(grid[cells[i]] &= valueMask)) return false;
+      const newV = cellV & valueMask;
+      if (!newV) return false;
+      grid[cell] = newV;
     }
 
     // The first cell is all those values for which visibility === 1 is valid.
@@ -1856,12 +1873,13 @@ export class Lunchbox extends SudokuConstraintHandler {
     }
 
     for (let i = 0; i < numCells; i++) {
-      const v = grid[cells[i]];
+      const v = values[i];
       const newV = v & validSettings[i];
       if (!newV) return false;
       if (v !== newV) {
-        grid[cells[i]] = newV;
-        pQueue.addForCell(cells[i]);
+        const cell = cells[i];
+        grid[cell] = newV;
+        pQueue.addForCell(cell);
       }
     }
 
@@ -1879,15 +1897,8 @@ export class JigsawPiece extends SudokuConstraintHandler {
 }
 
 export class SameValues extends SudokuConstraintHandler {
-  static _buffer1 = new Uint16Array(16);
-  static _buffer2 = new Uint16Array(16);
-
-  static _ensureScratch(numSets) {
-    if (this._buffer1.length < numSets) {
-      this._buffer1 = new Uint16Array(numSets);
-      this._buffer2 = new Uint16Array(numSets);
-    }
-  }
+  static _buffer1 = new Uint16Array(0);
+  static _buffer2 = new Uint16Array(0);
 
   constructor(...cellSets) {
     // Sort to canonicalize the order, both within and between sets.
@@ -1911,7 +1922,8 @@ export class SameValues extends SudokuConstraintHandler {
     this._setLen = setLen;
     this._numExclusionSets = setLen;
     this._maxExclusionSize = 1;
-    this._stateOffset = -1;
+    this._settledOffset = 0;
+    this._settledMask = 0;
   }
 
   static DEDUPES = true;
@@ -1923,7 +1935,10 @@ export class SameValues extends SudokuConstraintHandler {
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
-    SameValues._ensureScratch(this._numSets);
+    if (SameValues._buffer1.length < this._numSets) {
+      SameValues._buffer1 = new Uint16Array(this._numSets);
+      SameValues._buffer2 = new Uint16Array(this._numSets);
+    }
 
     // Determine if the cell values must be unique.
     for (const set of this._cellSets) {
@@ -1937,7 +1952,8 @@ export class SameValues extends SudokuConstraintHandler {
         // A set without exclusions could still repeat a value after narrowing.
         if (set.length > 2 && this._numSets > 2 &&
           this._cellSets.every(s => cellExclusions.areMutuallyExclusive(s))) {
-          this._stateOffset = stateAllocator.allocate([0]);
+          ({ offset: this._settledOffset, mask: this._settledMask } =
+            stateAllocator.allocateBit());
         }
         return true;
       }
@@ -2004,7 +2020,7 @@ export class SameValues extends SudokuConstraintHandler {
         || this._enforceCounts(grid, pQueue, valueIntersection);
     }
 
-    if (this._stateOffset !== -1 && grid[this._stateOffset]) return true;
+    if (this._settledMask && (grid[this._settledOffset] & this._settledMask)) return true;
 
     const valueBuffer = SameValues._buffer1;
 
@@ -2040,8 +2056,8 @@ export class SameValues extends SudokuConstraintHandler {
 
     // If all values are distinct, then we can't do any more filtering.
     if (this._numExclusionSets === 1) {
-      if (this._stateOffset !== -1 && intersectionSize === this._maxExclusionSize) {
-        grid[this._stateOffset] = 1;
+      if (this._settledMask && intersectionSize === this._maxExclusionSize) {
+        grid[this._settledOffset] |= this._settledMask;
       }
       return true;
     }
@@ -2723,6 +2739,11 @@ export class RequiredValues extends SudokuConstraintHandler {
 }
 
 export class SumLine extends SudokuConstraintHandler {
+  // Each state is a mask that represents the possible partial sums of a
+  // segment at a particular point. The i-th state corresponds to the
+  // cell boundary before the i-th cell.
+  static _states = new Uint32Array(0);
+
   constructor(cells, loop, sum) {
     super(cells);
     this._sum = +sum;
@@ -2732,11 +2753,6 @@ export class SumLine extends SudokuConstraintHandler {
       throw new InvalidConstraintError('SumLine sum must at most 30');
     }
 
-    // Each state is a mask that represents the possible partial sums of a
-    // segment at a particular point. The i-th state corresponds to the
-    // cell boundary before the i-th cell.
-    this._states = new Uint32Array(this.cells.length + 1);
-
     // In a loop, all partial sums are valid initial states.
     // In a line, the partial sum must start at 0.
     this._initialState = loop ? (1 << sum) - 1 : 1;
@@ -2744,6 +2760,9 @@ export class SumLine extends SudokuConstraintHandler {
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     this._valueOffset = geometry.valueOffset;
+    if (SumLine._states.length <= this.cells.length) {
+      SumLine._states = new Uint32Array(this.cells.length + 1);
+    }
     return true;
   }
 
@@ -2752,7 +2771,7 @@ export class SumLine extends SudokuConstraintHandler {
     const numCells = cells.length;
     const sum = this._sum;
     const stateMask = (1 << sum) - 1;
-    const states = this._states;
+    const states = SumLine._states;
 
     // Forward pass to determine the possible partial sums at each cell
     // boundary, based on what came before on the line.
@@ -2836,7 +2855,7 @@ export class SumLine extends SudokuConstraintHandler {
   }
 
   enforceConsistency(grid, pQueue) {
-    const states = this._states;
+    const states = SumLine._states;
     const numCells = this.cells.length;
 
     states[0] = this._initialState;
@@ -3297,10 +3316,9 @@ export class CountingCircles extends SudokuConstraintHandler {
 // counted cells.
 export class CountDistinct extends SudokuConstraintHandler {
   // Per-call scratch, shared across all instances: the solver enforces one
-  // handler at a time, so there is never concurrent use. `_ensureScratch` grows it
-  // to the largest constraint seen. Cell indices and value masks both fit in 16
-  // bits (grids are at most 16x16).
-  static _cellCap = 0;
+  // handler at a time, so there is never concurrent use. Grown on demand in
+  // `initialize` to the largest constraint seen. Cell indices and value masks
+  // both fit in 16 bits (grids are at most 16x16).
   static _unfixedDoms = new Uint16Array(0);   // unfixed domain masks
   static _unfixedCells = new Uint16Array(0);  // their grid indices
   static _cellMatch = new Int16Array(0);      // cell -> matched value bit, or -1
@@ -3309,17 +3327,6 @@ export class CountDistinct extends SudokuConstraintHandler {
   static _valueOwner = new Int16Array(GEOMETRY_MAX.numValues); // value bit -> cell, or -1
   static _packOwnerDom = new Uint16Array(GEOMETRY_MAX.numValues); // value index -> its picked cell's domain, or 0
   static _reach = new Uint16Array(GEOMETRY_MAX.numValues);     // value -> reachable values (Régin)
-
-  static _ensureScratch(numCells) {
-    if (numCells > CountDistinct._cellCap) {
-      CountDistinct._cellCap = numCells;
-      CountDistinct._unfixedDoms = new Uint16Array(numCells);
-      CountDistinct._unfixedCells = new Uint16Array(numCells);
-      CountDistinct._cellMatch = new Int16Array(numCells);
-      CountDistinct._stackCell = new Uint16Array(numCells + 1);
-      CountDistinct._stackVal = new Uint16Array(numCells + 1);
-    }
-  }
 
   constructor(controlCell, countedCells) {
     super([controlCell, ...countedCells]);
@@ -3339,7 +3346,13 @@ export class CountDistinct extends SudokuConstraintHandler {
     const minDistinct = Math.max(1, ...exclusionGroups.map(g => g.length));
     this._exclusionGroups = exclusionGroups.filter(g => g.length === minDistinct);
 
-    CountDistinct._ensureScratch(numCells);
+    if (CountDistinct._unfixedDoms.length < numCells) {
+      CountDistinct._unfixedDoms = new Uint16Array(numCells);
+      CountDistinct._unfixedCells = new Uint16Array(numCells);
+      CountDistinct._cellMatch = new Int16Array(numCells);
+      CountDistinct._stackCell = new Uint16Array(numCells + 1);
+      CountDistinct._stackVal = new Uint16Array(numCells + 1);
+    }
     this._numUnfixed = 0;
 
     const maxPossible = Math.min(numCells, geometry.numValues);
@@ -3475,15 +3488,19 @@ export class CountDistinct extends SudokuConstraintHandler {
 
     // A group of k mutually-different cells uses every counted value when
     // the count is at most k. Intersect the candidate unions of such groups.
+    const groups = this._exclusionGroups;
     let allowed = (1 << this._numValues) - 1;
-    for (const group of this._exclusionGroups) {
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g];
       let values = 0;
-      for (const cell of group) values |= grid[cell];
+      for (let i = 0; i < group.length; i++) values |= grid[group[i]];
       allowed &= values;
     }
     if (countOnes16bit(allowed) < size) return false;
 
-    for (const cell of this._countedCells) {
+    const countedCells = this._countedCells;
+    for (let i = 0; i < countedCells.length; i++) {
+      const cell = countedCells[i];
       const value = grid[cell];
       const restricted = value & allowed;
       if (!restricted) return false;
@@ -3807,7 +3824,7 @@ export class FullRank extends SudokuConstraintHandler {
 
     if (!hasDuplicatePair) return true;
 
-    seenPairs.subarray(0, numSeen).sort(); // Numeric sort on typed array.
+    insertionSortInts(seenPairs, null, numSeen);
 
     // For each duplicated endpoint-pair, compare fully fixed entries.
     for (let end = numSeen; end > 0;) {
@@ -4155,13 +4172,15 @@ export class FullRank extends SudokuConstraintHandler {
 }
 
 export class Rellik extends SudokuConstraintHandler {
+  static _remainderWords = new Uint32Array(0);
+
   constructor(cells, sum) {
     super(cells);
     this._sum = +sum;
     if (!Number.isInteger(this._sum) || this._sum < 0) {
       throw new InvalidConstraintError('Invalid sum for Rellik constraint: ' + sum);
     }
-    this._remainders = new BitSet(this._sum + 1);
+    this._wordCount = (this._sum >>> 5) + 1;
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
@@ -4169,6 +4188,9 @@ export class Rellik extends SudokuConstraintHandler {
     if (!cellExclusions.areMutuallyExclusive(this.cells)) {
       throw new InvalidConstraintError(
         'Rellik cage cells must be mutually exclusive');
+    }
+    if (Rellik._remainderWords.length < this._wordCount) {
+      Rellik._remainderWords = new Uint32Array(this._wordCount);
     }
     // Values that are forced to be in this cage.
     this._forcedState = stateAllocator.allocate([0]);
@@ -4190,7 +4212,6 @@ export class Rellik extends SudokuConstraintHandler {
     const cells = this.cells;
     const sum = this._sum;
     const valueOffset = this._valueOffset;
-    const remainders = this._remainders;
     const numCells = cells.length;
 
     // Find the values that must be present in the cage.
@@ -4215,10 +4236,11 @@ export class Rellik extends SudokuConstraintHandler {
 
     // Combine the results of optionally subtracting each forced value from the
     // sum. The forced values are distinct, so each is subtracted at most once.
-    const remainderWords = remainders.words;
+    const remainderWords = Rellik._remainderWords;
+    const wordCount = this._wordCount;
     // Cheaper than `fill` for the small word count.
-    for (let w = 0; w < remainderWords.length; w++) remainderWords[w] = 0;
-    remainders.add(sum);
+    for (let w = 0; w < wordCount; w++) remainderWords[w] = 0;
+    remainderWords[sum >>> 5] = 1 << (sum & 31);
 
     for (let v = forcedValues; v;) {
       const value = v & -v;
@@ -4230,7 +4252,7 @@ export class Rellik extends SudokuConstraintHandler {
       if (shift) {
         const antiShift = 32 - shift;
         let carry = 0;
-        for (let j = remainderWords.length - 1; j >= 0; j--) {
+        for (let j = wordCount - 1; j >= 0; j--) {
           const w = remainderWords[j];
           remainderWords[j] = w | (w >>> shift) | carry;
           carry = w << antiShift;
@@ -4240,7 +4262,7 @@ export class Rellik extends SudokuConstraintHandler {
 
     // Fail if a non-empty subset of forced values achieves remainder 0.
     // For sum === 0, bit 0 is the empty subset, so only a forced 0 conflicts.
-    if (sum ? remainders.has(0) :
+    if (sum ? (remainderWords[0] & 1) :
       (valueOffset < 0 && (forcedValues & LookupTables.fromOffsetValue(0, valueOffset)))) {
       return false;
     }
