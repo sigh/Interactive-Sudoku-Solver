@@ -1798,7 +1798,8 @@ export class Lunchbox extends SudokuConstraintHandler {
     // Given that the values must form a house, this is sufficient to ensure
     // that the constraint is fully satisfied.
     let valueMask = this._valueMask;
-    const [minDist, maxDist] = this._distances;
+    const minDist = this._distances[0];
+    const maxDist = this._distances[1];
     const maxIndex = numCells - minDist;
     const shift = numCells - 1;
     let prefixValues = 0;

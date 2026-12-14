@@ -117,8 +117,10 @@ await runTest('CandidateSelector consumes custom candidate state across backtrac
     maybeFindCandidate: (grid, conflictScores, result) => {
       result.score = 1e9;
       result.value = nominatedValue;
-      result.cells.length = 0;
-      result.cells.push(2, 5, 7);
+      result.cells[0] = 2;
+      result.cells[1] = 5;
+      result.cells[2] = 7;
+      result.numCells = 3;
       return true;
     },
   };
@@ -190,8 +192,10 @@ await runTest('CandidateSelector stepState override clears any pending custom-ca
     maybeFindCandidate: (grid, conflictScores, result) => {
       result.score = 1e9;
       result.value = nominatedValue;
-      result.cells.length = 0;
-      result.cells.push(2, 5, 7);
+      result.cells[0] = 2;
+      result.cells[1] = 5;
+      result.cells[2] = 7;
+      result.numCells = 3;
       return true;
     },
   };
@@ -339,7 +343,10 @@ await runTest('Decision overrides reject invalid values and replace placement br
   }
   // Exercise the same hook with an already nominated placement branch.
   selector._candidateSelectionFlags[0] = 1;
-  selector._candidateSelectionStates[0].cells = [2, 3];
+  const placementState = selector._candidateSelectionStates[0];
+  placementState.cells[0] = 2;
+  placementState.cells[1] = 3;
+  placementState.numCells = 2;
   selector.setDecisionHook(() => ({ cell: 1, value: 2 }));
   const choice = selector._consultDecisionHook(0, selector.getCellOrder(), grid, 0, 1, 3, 0, true);
   assert.deepEqual(choice, [1, 2, 4]);
@@ -382,8 +389,10 @@ await runTest('CandidateSelector ignores step guide whose cell is already fixed'
     maybeFindCandidate: (grid, conflictScores, result) => {
       result.score = 1e9;
       result.value = nominatedValue;
-      result.cells.length = 0;
-      result.cells.push(2, 5, 7);
+      result.cells[0] = 2;
+      result.cells[1] = 5;
+      result.cells[2] = 7;
+      result.numCells = 3;
       return true;
     },
   };

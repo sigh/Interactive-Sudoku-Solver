@@ -127,7 +127,10 @@ export class CandidateSelector {
     this._prevCandidateCount = -1;
     this._linkedCells = buildLinkedSearchCells(handlerSet, numSearchCells);
 
-    this._candidateSelectionStates = this._initCandidateSelectionStates(numSearchCells);
+    const maxBranchCells = Math.max(
+      2, geometry.numValues, geometry.numRows, geometry.numCols);
+    this._candidateSelectionStates = this._initCandidateSelectionStates(
+      numSearchCells, maxBranchCells);
     // _candidateSelectionFlags is used to track whether the
     // _candidateSelectionStates entry is valid.
     this._candidateSelectionFlags = new Uint8Array(numSearchCells);
@@ -295,8 +298,10 @@ export class CandidateSelector {
     if (isCustom) {
       const state = this._candidateSelectionStates[cellDepth];
       descriptor.placementValue = state.value;
-      // state.cells had the chosen cell popped; restore chosen-first order.
-      descriptor.placementCells = [cell, ...[...state.cells].reverse()];
+      // state.cells[0..numCells) holds the remaining cells (chosen cell popped);
+      // restore chosen-first order.
+      descriptor.placementCells = [
+        cell, ...state.cells.slice(0, state.numCells).reverse()];
     }
     const override = this._decisionHook(descriptor);
     if (override != null && allowOverride) {
@@ -390,9 +395,10 @@ export class CandidateSelector {
       // TODO: Try relax the condition that we *must* use this when it is not a singleton.
       if (this._candidateSelectionFlags[cellDepth]) {
         const state = this._candidateSelectionStates[cellDepth];
-        const count = state.cells.length;
+        const count = state.numCells;
         if (count) {
-          result.cellOffset = cellOrder.indexOf(state.cells.pop(), cellDepth);
+          result.cellOffset = cellOrder.indexOf(
+            state.cells[--state.numCells], cellDepth);
           result.value = state.value;
           result.count = count;
           return result;
@@ -459,10 +465,10 @@ export class CandidateSelector {
       const state = this._candidateSelectionStates[cellDepth];
       state.score = score;
       if (this._findCustomCandidates(gridState, cellOrder, cellDepth, state)) {
-        count = state.cells.length;
+        count = state.numCells;
         value = state.value;
 
-        cellOffset = cellOrder.indexOf(state.cells.pop(), cellDepth);
+        cellOffset = cellOrder.indexOf(state.cells[--state.numCells], cellDepth);
         this._candidateSelectionFlags[cellDepth] = 1;
       }
     }
@@ -630,23 +636,25 @@ export class CandidateSelector {
 
     if (!foundCandidate) return false;
 
-    // Sort cells so that the highest scoring cells are last,  and hence
+    // Sort cells so that the highest scoring cells are last, and hence
     // searched first.
-    insertionSortInts(result.cells, conflictScores);
+    insertionSortInts(result.cells, conflictScores, result.numCells);
     return true;
   }
 
   // This needs to match the fields populated by the CandidateFinders.
-  _initCandidateSelectionStates(numSearchCells) {
-    const candidateSelectionStates = [];
+  _initCandidateSelectionStates(numSearchCells, maxBranchCells) {
+    const backing = new Uint16Array(numSearchCells * maxBranchCells);
+    const states = new Array(numSearchCells);
     for (let i = 0; i < numSearchCells; i++) {
-      candidateSelectionStates.push({
+      states[i] = {
         score: 0.0,
         value: 0,
-        cells: [],
-      });
+        cells: backing.subarray(i * maxBranchCells, (i + 1) * maxBranchCells),
+        numCells: 0,
+      };
     }
-    return candidateSelectionStates;
+    return states;
   }
 }
 
@@ -768,13 +776,14 @@ CandidateFinders.RequiredValue = class RequiredValue extends CandidateFinderBase
     result.score = score;
     result.value = value;
     const resultCells = result.cells;
-    resultCells.length = 0;
+    let k = 0;
     for (let i = 0; i < numCells; i++) {
       const cell = cells[i];
       if (grid[cell] & value) {
-        resultCells.push(cell);
+        resultCells[k++] = cell;
       }
     }
+    result.numCells = k;
     return true;
   }
 };
@@ -804,8 +813,10 @@ CandidateFinders.House = class House extends CandidateFinderBase {
 
     result.score = score;
     result.value = v;
-    result.cells.length = 0;
-    result.cells.push(cell1, cell0);
+    const resultCells = result.cells;
+    resultCells[0] = cell1;
+    resultCells[1] = cell0;
+    result.numCells = 2;
     return true;
   }
 
