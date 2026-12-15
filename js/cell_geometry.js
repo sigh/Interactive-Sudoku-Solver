@@ -268,6 +268,60 @@ export class CellGeometry {
     return [null, null];
   }
 
+  static _makeRegions(fn, numRegions, regionSize) {
+    const regions = [];
+    for (let r = 0; r < numRegions; r++) {
+      const cells = [];
+      for (let i = 0; i < regionSize; i++) {
+        cells.push(fn(r, i));
+      }
+      regions.push(cells);
+    }
+    return regions;
+  }
+
+  static rowRegions = memoize(
+    (geometry) => {
+      const numRows = geometry.numRows;
+      const numCols = geometry.numCols;
+      return this._makeRegions((r, i) => r * numCols + i, numRows, numCols);
+    },
+    (geometry) => geometry.gridDimsStr);
+
+  static colRegions = memoize(
+    (geometry) => {
+      const numRows = geometry.numRows;
+      const numCols = geometry.numCols;
+      return this._makeRegions((c, i) => i * numCols + c, numCols, numRows);
+    },
+    (geometry) => geometry.gridDimsStr);
+
+  static boxRegions = memoize((geometry, size = null) => {
+    // Only the Sudoku grid type has default box regions.
+    if (geometry.gridType !== CellGeometry.SUDOKU_GRID_TYPE) return [];
+
+    const numRows = geometry.numRows;
+    const numCols = geometry.numCols;
+    const effectiveSize = size ?? CellGeometry.defaultNumValues(numRows, numCols);
+
+    const [boxHeight, boxWidth] = CellGeometry.boxDimsForSize(
+      numRows, numCols, effectiveSize);
+    if (!boxHeight) return [];
+
+    const boxesPerRow = numCols / boxWidth;
+    const numBoxes = geometry.numGridCells / effectiveSize;
+
+    return this._makeRegions(
+      (r, i) => {
+        // r = box index, i = cell index within box
+        const boxRow = Math.floor(r / boxesPerRow);
+        const boxCol = r % boxesPerRow;
+        const cellRow = Math.floor(i / boxWidth);
+        const cellCol = i % boxWidth;
+        return (boxRow * boxHeight + cellRow) * numCols + (boxCol * boxWidth + cellCol);
+      }, numBoxes, effectiveSize);
+  }, (geometry, size = null) => `${geometry.gridDimsStr}~${geometry.gridType}~${size ?? CellGeometry.defaultNumValues(geometry.numRows, geometry.numCols)}`);
+
   makeValueId(cellIndex, n) {
     const cellId = this.makeCellIdFromIndex(cellIndex);
     return `${cellId}_${n}`;

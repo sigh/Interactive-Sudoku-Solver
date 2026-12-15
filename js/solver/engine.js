@@ -1773,8 +1773,17 @@ export class HandlerSet {
     return this._singletonHandlerMap;
   }
 
+  // Replaces oldHandler's slot with newHandler, maintaining the invariant that
+  // _seen holds the exact set of live DEDUPES handlers. If newHandler duplicates
+  // an existing live handler, that handler's essential flag is upgraded and this
+  // slot becomes a no-op True handler.
   replace(oldHandler, newHandler) {
     newHandler.essential = oldHandler.essential;
+    this._removeFromSeen(oldHandler);
+
+    if (!this._addToSeen(newHandler, /* isOrdinary = */ true)) {
+      newHandler = new HandlerModule.True();
+    }
 
     const index = this._ordinaryIndexLookup.get(oldHandler);
     this._ordinaryIndexLookup.delete(oldHandler);
@@ -1874,6 +1883,15 @@ export class HandlerSet {
     }
     bucket.push(h);
     return true;
+  }
+
+  _removeFromSeen(h) {
+    if (!h.constructor.DEDUPES) return;
+    const hash = HandlerSet._cellsHash(h.cells);
+    const bucket = this._seen.get(hash);
+    if (bucket === undefined) return;
+    const idx = bucket.indexOf(h);
+    if (idx !== -1) bucket.splice(idx, 1);
   }
 
 

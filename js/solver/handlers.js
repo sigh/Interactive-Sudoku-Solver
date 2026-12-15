@@ -12,8 +12,8 @@ const {
   BitSet
 } = await import('../util.js' + self.VERSION_PARAM);
 const { LookupTables } = await import('./lookup_tables.js' + self.VERSION_PARAM);
-const { GEOMETRY_MAX } = await import('../cell_geometry.js' + self.VERSION_PARAM);
-const { SudokuConstraintBase, fnToBinaryKey, InvalidConstraintError } = await import('../sudoku_constraint.js' + self.VERSION_PARAM);
+const { CellGeometry, GEOMETRY_MAX } = await import('../cell_geometry.js' + self.VERSION_PARAM);
+const { fnToBinaryKey, InvalidConstraintError } = await import('../sudoku_constraint.js' + self.VERSION_PARAM);
 const { CandidateFinders } = await import('./candidate_selector.js' + self.VERSION_PARAM);
 
 export { InvalidConstraintError };
@@ -210,16 +210,26 @@ export class And extends SudokuConstraintHandler {
 export class GivenCandidates extends SudokuConstraintHandler {
   constructor(valueMap) {
     super();
-    this._valueMap = valueMap;
+    const normalized = new Map();
+    for (const [cell, value] of valueMap) {
+      const vals = isIterable(value) ? Array.from(value) : [value];
+      const existing = normalized.get(cell);
+      if (existing) {
+        normalized.set(cell, existing.filter(v => vals.includes(v)));
+      } else {
+        normalized.set(cell, vals);
+      }
+    }
+    this._valueMap = normalized;
+  }
+
+  entries() {
+    return this._valueMap ? this._valueMap.entries() : [];
   }
 
   applyValues(grid, valueOffset) {
-    for (const [cell, value] of this._valueMap) {
-      if (isIterable(value)) {
-        grid[cell] &= LookupTables.fromOffsetValuesArray(value, valueOffset);
-      } else {
-        grid[cell] &= LookupTables.fromOffsetValue(value, valueOffset);
-      }
+    for (const [cell, values] of this._valueMap) {
+      grid[cell] &= LookupTables.fromOffsetValuesArray(values, valueOffset);
     }
   }
 
@@ -1009,7 +1019,7 @@ export class BinaryPairwise extends SudokuConstraintHandler {
   static _prefixCache = new Uint16Array(0);
   static _allChangedWords = new Uint32Array(0);
 
-  constructor(key, ...cells) {
+  constructor(key, cells, enableHiddenSingles = false) {
     super(cells);
     this._key = key;
     this._table = null;
@@ -1017,8 +1027,8 @@ export class BinaryPairwise extends SudokuConstraintHandler {
     this._isAllDifferent = false;
     this._validCombinationInfo = null;
     this._cellExclusions = null;
-    this._enableHiddenSingles = false;
-    this._changedWordCount = (cells.length + 31) >>> 5;
+    this._enableHiddenSingles = !!enableHiddenSingles;
+    this._changedWordCount = (this.cells.length + 31) >>> 5;
   }
 
   static DEDUPES = true;
@@ -1031,8 +1041,8 @@ export class BinaryPairwise extends SudokuConstraintHandler {
     return this._key;
   }
 
-  enableHiddenSingles() {
-    this._enableHiddenSingles = true;
+  hiddenSinglesEnabled() {
+    return this._enableHiddenSingles;
   }
 
   static _isKeySymmetric = memoize((key, numValues) => {
@@ -3073,9 +3083,9 @@ export class CountingCircles extends SudokuConstraintHandler {
     if (cells.every(c => c < numGridCells)) {
       const cellSet = new Set(cells);
       const regionSets = [
-        SudokuConstraintBase.rowRegions(geometry),
-        SudokuConstraintBase.colRegions(geometry),
-        SudokuConstraintBase.boxRegions(geometry),
+        CellGeometry.rowRegions(geometry),
+        CellGeometry.colRegions(geometry),
+        CellGeometry.boxRegions(geometry),
       ];
       for (const regions of regionSets) {
         if (!regions?.length) continue;
@@ -4154,8 +4164,8 @@ export class FullRank extends SudokuConstraintHandler {
     const finders = [];
     const numRows = geometry.numRows;
     const numCols = geometry.numCols;
-    const rowRegions = SudokuConstraintBase.rowRegions(geometry);
-    const colRegions = SudokuConstraintBase.colRegions(geometry);
+    const rowRegions = CellGeometry.rowRegions(geometry);
+    const colRegions = CellGeometry.colRegions(geometry);
     const edgeRegions = [
       rowRegions[0],
       colRegions[0],

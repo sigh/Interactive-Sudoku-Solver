@@ -1268,4 +1268,34 @@ await runTest('HandlerSet.replace updates _ordinaryIndexLookup and getIntersecti
   assert.equal(hs.getIntersectingIndexes(nonMember).has(0), true);
 });
 
+await runTest('HandlerSet.replace keeps _seen in sync with live DEDUPES handlers', () => {
+  const hs = new HandlerSet([], NUM_SEARCH_CELLS);
+  const oldH = new DedupingHandler([0, 1], 'old-id');
+  const existing = new DedupingHandler([0, 1], 'existing-id');
+  hs.add(oldH);
+  hs.addNonEssential(existing);
+
+  const newH = new DedupingHandler([0, 1], 'new-id');
+  hs.replace(oldH, newH);
+
+  // Old dedupId is no longer suppressed in _seen (for either aux or ordinary).
+  const oldAuxDup = new DedupingHandler([0, 1], 'old-id');
+  hs.addAux(oldAuxDup);
+  assert.equal(hs.getAll().includes(oldAuxDup), true);
+
+  // Replacement handler IS registered in _seen, so duplicates are suppressed.
+  const newDup = new DedupingHandler([0, 1], 'new-id');
+  hs.add(newDup);
+  assert.equal(hs.getIndex(newDup), undefined);
+
+  // Replacing with a handler that duplicates an existing live handler upgrades
+  // the existing handler's essentialness and installs a True no-op in the slot.
+  assert.equal(existing.essential, false);
+  const dupReplacement = new DedupingHandler([0, 1], 'existing-id');
+  hs.replace(newH, dupReplacement);
+  assert.equal(existing.essential, true);
+  assert.equal(hs.getIndex(dupReplacement), undefined);
+  assert.equal(hs.getHandler(0).constructor.name, 'True');
+});
+
 logSuiteComplete('HandlerSet');

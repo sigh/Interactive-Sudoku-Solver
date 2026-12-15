@@ -288,8 +288,7 @@ export class SudokuBuilder {
     if (singles.length > 1) {
       const key = SudokuConstraint.SameValues.fnKey(
         geometry.numValues, geometry.valueOffset);
-      yield new HandlerModule.BinaryPairwise(
-        key, ...singles);
+      yield new HandlerModule.BinaryPairwise(key, singles);
     }
 
     if (singles.length > 0) {
@@ -698,13 +697,9 @@ export class SudokuBuilder {
 
         case 'Renban':
           cells = constraint.cells.map(c => geometry.parseCellId(c).cellIndex);
-          {
-            const handler = new HandlerModule.BinaryPairwise(
-              SudokuConstraint.Renban.fnKey(cells.length, geometry.numValues, geometry.valueOffset),
-              ...cells);
-            handler.enableHiddenSingles();
-            yield handler;
-          }
+          yield new HandlerModule.BinaryPairwise(
+            SudokuConstraint.Renban.fnKey(cells.length, geometry.numValues, geometry.valueOffset),
+            cells, /* enableHiddenSingles = */ true);
           break;
 
         case 'Modular':
@@ -713,10 +708,9 @@ export class SudokuBuilder {
             const mod = constraint.mod;
             // First `mod` cells must all be different mod n.
             const firstCells = cells.slice(0, mod);
-            const handler = new HandlerModule.BinaryPairwise(
+            yield new HandlerModule.BinaryPairwise(
               SudokuConstraint.Modular.neqFnKey(mod, geometry.numValues, geometry.valueOffset),
-              ...firstCells);
-            yield handler;
+              firstCells);
             // Cells at positions i, i+mod, i+2*mod, ... must all be equal mod n.
             const eqKey = SudokuConstraint.Modular.eqFnKey(mod, geometry.numValues, geometry.valueOffset);
             for (let i = 0; i < mod; i++) {
@@ -725,7 +719,7 @@ export class SudokuBuilder {
                 equalCells.push(cells[j]);
               }
               if (equalCells.length > 1) {
-                yield new HandlerModule.BinaryPairwise(eqKey, ...equalCells);
+                yield new HandlerModule.BinaryPairwise(eqKey, equalCells);
               }
             }
           }
@@ -738,16 +732,14 @@ export class SudokuBuilder {
           }
           cells = constraint.cells.map(c => geometry.parseCellId(c).cellIndex);
           if (cells.length < 3) {
-            const handler = new HandlerModule.BinaryPairwise(
+            yield new HandlerModule.BinaryPairwise(
               SudokuConstraint.Entropic.fnKey(geometry.numValues),
-              ...cells);
-            yield handler;
+              cells);
           } else {
             for (let i = 3; i <= cells.length; i++) {
-              const handler = new HandlerModule.BinaryPairwise(
+              yield new HandlerModule.BinaryPairwise(
                 SudokuConstraint.Entropic.fnKey(geometry.numValues),
-                ...cells.slice(i - 3, i));
-              yield handler;
+                cells.slice(i - 3, i));
             }
           }
           break;
@@ -1007,8 +999,7 @@ export class SudokuBuilder {
               // All cells must have the same value, use binary constraints.
               const cells = constraint.cells.map(c => geometry.parseCellId(c).cellIndex);
               const key = SudokuConstraint.SameValues.fnKey(geometry.numValues, geometry.valueOffset);
-              yield new HandlerModule.BinaryPairwise(
-                key, ...cells);
+              yield new HandlerModule.BinaryPairwise(key, cells);
             }
           }
           break;
@@ -1045,8 +1036,7 @@ export class SudokuBuilder {
           {
             cells = constraint.cells.filter(Boolean)
               .map(c => geometry.parseCellId(c).cellIndex);
-            yield new HandlerModule.BinaryPairwise(
-              constraint.key, ...cells);
+            yield new HandlerModule.BinaryPairwise(constraint.key, cells);
           }
           break;
 

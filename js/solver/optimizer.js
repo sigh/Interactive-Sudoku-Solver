@@ -11,7 +11,7 @@ const {
   countOnes16bit
 } = await import('../util.js' + self.VERSION_PARAM);
 const { LookupTables } = await import('./lookup_tables.js' + self.VERSION_PARAM);
-const { SudokuConstraintBase, fnToBinaryKey } = await import('../sudoku_constraint.js' + self.VERSION_PARAM);
+const { fnToBinaryKey } = await import('../sudoku_constraint.js' + self.VERSION_PARAM);
 const { CellGeometry } = await import('../cell_geometry.js' + self.VERSION_PARAM);
 const HandlerModule = await import('./handlers.js' + self.VERSION_PARAM);
 const {
@@ -420,11 +420,11 @@ export class SudokuConstraintOptimizer {
 
     if (geometry.numCols === numValues) {
       // Columns: numValues lines, each with numRows cells.
-      lines = SudokuConstraintBase.colRegions(geometry);
+      lines = CellGeometry.colRegions(geometry);
       requiredLineCount = geometry.numRows;
     } else if (geometry.numRows === numValues) {
       // Rows: numValues lines, each with numCols cells.
-      lines = SudokuConstraintBase.rowRegions(geometry);
+      lines = CellGeometry.rowRegions(geometry);
       requiredLineCount = geometry.numCols;
     }
 
@@ -1260,13 +1260,13 @@ export class SudokuConstraintOptimizer {
 
     // Rows are houses if they have valueCount cells (numCols === valueCount).
     if (isSudoku && geometry.numCols === valueCount) {
-      const rowRegions = SudokuConstraintBase.rowRegions(geometry);
+      const rowRegions = CellGeometry.rowRegions(geometry);
       regions.push(rowRegions, rowRegions.slice().reverse());
     }
 
     // Columns are houses if they have valueCount cells (numRows === valueCount).
     if (isSudoku && geometry.numRows === valueCount) {
-      const colRegions = SudokuConstraintBase.colRegions(geometry);
+      const colRegions = CellGeometry.colRegions(geometry);
       regions.push(colRegions, colRegions.slice().reverse());
     }
 

@@ -16,7 +16,7 @@ await runTest('prefix suffix prunes values', () => {
   const numValues = 4;
   const key = allDiffKey(numValues);
   const context = new GridTestContext({ gridSize: [1, 4], numValues });
-  const handler = new BinaryPairwise(key, ...[0, 1, 2]);
+  const handler = new BinaryPairwise(key, [0, 1, 2]);
   context.initializeHandler(handler);
 
   const grid = context.grid;
@@ -32,7 +32,7 @@ await runTest('prefix suffix prunes values', () => {
 
 await runTest('notifies grid cells changed by the pairwise pass', () => {
   const context = new GridTestContext({ gridSize: [1, 9], numValues: 9 });
-  const handler = new BinaryPairwise(allDiffKey(9), 3, 5, 7);
+  const handler = new BinaryPairwise(allDiffKey(9), [3, 5, 7]);
   context.initializeHandler(handler);
   context.grid[3] = valueMask(1);
 
@@ -45,7 +45,7 @@ await runTest('all different filters combinations', () => {
   const numValues = 3;
   const key = allDiffKey(numValues);
   const context = new GridTestContext({ gridSize: [1, 3], numValues });
-  const handler = new BinaryPairwise(key, ...[0, 1, 2]);
+  const handler = new BinaryPairwise(key, [0, 1, 2]);
   context.initializeHandler(handler);
 
   const grid = context.grid;
@@ -61,7 +61,7 @@ await runTest('fail when no valid assignment', () => {
   const numValues = 3;
   const key = allDiffKey(numValues);
   const context = new GridTestContext({ gridSize: [1, 3], numValues });
-  const handler = new BinaryPairwise(key, ...[0, 1, 2]);
+  const handler = new BinaryPairwise(key, [0, 1, 2]);
   context.initializeHandler(handler);
 
   const grid = context.grid;
@@ -77,7 +77,7 @@ await runTest('non all different key', () => {
   const numValues = 4;
   const key = fnToBinaryKey((a, b) => a + b <= 5, numValues);
   const context = new GridTestContext({ gridSize: [1, 4], numValues });
-  const handler = new BinaryPairwise(key, ...[0, 1]);
+  const handler = new BinaryPairwise(key, [0, 1]);
   context.initializeHandler(handler);
 
   const grid = context.grid;
@@ -92,7 +92,7 @@ await runTest('backward pass prunes last cell', () => {
   const numValues = 4;
   const key = allDiffKey(numValues);
   const context = new GridTestContext({ gridSize: [1, 4], numValues });
-  const handler = new BinaryPairwise(key, ...[0, 1]);
+  const handler = new BinaryPairwise(key, [0, 1]);
   context.initializeHandler(handler);
 
   const grid = context.grid;
@@ -125,7 +125,7 @@ await runTest('fewer than 2 cells is a trivially satisfied no-op', () => {
   const alwaysFalse = fnToBinaryKey(() => false, numValues);
   const context = new GridTestContext({ gridSize: [1, 4], numValues });
 
-  const single = new BinaryPairwise(alwaysFalse, 0);
+  const single = new BinaryPairwise(alwaysFalse, [0]);
   assert.equal(context.initializeHandler(single), true);
 
   const grid = context.grid;
@@ -134,7 +134,7 @@ await runTest('fewer than 2 cells is a trivially satisfied no-op', () => {
   assert.equal(single.enforceConsistency(grid, acc), true);
   assert.equal(grid[0], valueMask(1, 2, 3));  // Cell left unconstrained.
 
-  const none = new BinaryPairwise(alwaysFalse);
+  const none = new BinaryPairwise(alwaysFalse, []);
   assert.equal(context.initializeHandler(none), true);
 });
 
@@ -149,7 +149,7 @@ await runTest('exactCombinationsTable rejects incompatible pairs and triples', (
 
   // 3-cell all-different Whisper clique over {1, 6, 7} has no valid triple.
   const context = new GridTestContext({ gridSize: [1, 9], numValues: 9 });
-  const handler = new BinaryPairwise(key, 0, 1, 2);
+  const handler = new BinaryPairwise(key, [0, 1, 2]);
   assert.equal(context.initializeHandler(handler), true);
   context.grid[0] = valueMask(1, 6, 7);
   context.grid[1] = valueMask(1, 6, 7);
