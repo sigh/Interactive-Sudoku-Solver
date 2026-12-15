@@ -321,6 +321,19 @@ class DebugLogger {
     this._pendingDebugLogs.push(data);
   }
 
+  cellId(cell) {
+    return this._solver.geometry().makeCellIdFromIndex(cell);
+  }
+
+  value(mask) {
+    return LookupTables.toOffsetValue(mask, this._solver.geometry().valueOffset);
+  }
+
+  values(mask) {
+    return LookupTables.toOffsetValuesArray(
+      mask, this._solver.geometry().valueOffset);
+  }
+
   getDebugState() {
     if (!this._hasAnyDebugging) return null;
 
@@ -365,7 +378,7 @@ class InternalSolver {
     this._recStack = this._initStack();
     this._sampleSolution = new Uint16Array(this._numSearchCells);
     this._debugValueBuffer = new Uint16Array(this._numSearchCells);
-    this._debugGridBuffer = new Uint16Array(this._initialGridState.length);
+    this._debugGridBuffer = new Uint16Array(this._numSearchCells);
 
     this.reset();
   }
@@ -557,8 +570,9 @@ class InternalSolver {
       candidates.fill(null);
       for (let i = 0; i < numSearchCells; i++) {
         if (oldGridCells[i] !== gridState[i]) {
-          candidates[i] = LookupTables.toValuesArray(oldGridCells[i] & ~gridState[i]);
-          diff[this._geometry.makeCellIdFromIndex(i)] = candidates[i];
+          candidates[i] = this._debugLogger.values(
+            oldGridCells[i] & ~gridState[i]);
+          diff[this._debugLogger.cellId(i)] = candidates[i];
         }
       }
 

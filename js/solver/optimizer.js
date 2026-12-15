@@ -1057,7 +1057,7 @@ export class SudokuConstraintOptimizer {
       // Infeasible sum, fail the puzzle.
       const handler = new HandlerModule.False(cellsArray);
       this._logAddHandler(
-        '_addSumIntersectionHandler', handler, { totalSum, min, max });
+        '_addSumIntersectionHandler', handler, { args: { totalSum, min, max } });
       return handler;
     }
 
@@ -1720,7 +1720,7 @@ export class SudokuConstraintOptimizer {
           if (this._debugLogger) {
             this._debugLogger.log({
               loc: '_optimizeRequiredValues',
-              msg: 'Delete (no more values): ' + newHandler.constructor.name,
+              msg: 'Delete (no more values): ' + h.constructor.name,
               cells: h.cells,
             });
           }

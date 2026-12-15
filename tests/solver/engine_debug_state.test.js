@@ -83,4 +83,73 @@ await runTest('DebugLogger normalizes options and exports ad-hoc counters', () =
   assert.equal(s.debugState().counters.get('hits'), 1);
 });
 
+await runTest('runtime debug logs respect valueOffset on 0-indexed grids', () => {
+  const constraint = new SudokuConstraint.Container([
+    new SudokuConstraint.Shape('4x4~0-3'),
+    new SudokuConstraint.Given('R1C1', 0),
+    new SudokuConstraint.Given('R1C2', 1),
+  ]);
+  const solver = SudokuBuilder.build(constraint, {
+    logLevel: 2,
+    enableStepLogs: true,
+  });
+
+  // Drain setup logs, then run step 0 to trigger propagation + candidate selection logs.
+  solver.debugState();
+  const step = solver.nthStep(0, new Map());
+  assert.ok(step, 'expected step 0');
+
+  const logs = solver.debugState().logs;
+  const rootLog = logs.find(l => l.msg === 'Root node');
+  assert.ok(rootLog, 'expected Root node log');
+  assert.ok(rootLog.args.value >= 0 && rootLog.args.value <= 3,
+    `expected offset value in 0..3, got ${rootLog.args.value}`);
+
+  const removedLogs = logs.filter(l => l.msg?.includes('removed: '));
+  assert.ok(removedLogs.length > 0, 'expected handler removal step logs');
+  for (const l of removedLogs) {
+    for (const vals of Object.values(l.args)) {
+      for (const v of vals) {
+        assert.ok(v >= 0 && v <= 3, `expected removed value in 0..3, got ${v}`);
+      }
+    }
+  }
+
+  const bestLog = logs.find(l => l.msg === 'Best candidate:');
+  assert.ok(bestLog, 'expected Best candidate log');
+  assert.ok(bestLog.args.value >= 0 && bestLog.args.value <= 3,
+    `expected selected value in 0..3, got ${bestLog.args.value}`);
+});
+
+await runTest('optimizer debug logs include args for infeasible sum intersections and name RequiredValues on delete', () => {
+  // Infeasible sum intersection: two overlapping 2-cell cages in R1C1-R1C4 on 4x4.
+  // R1C1+R1C2+R1C3 = 9, R1C1+R1C2 = 2 -> R1C3 = 7 > 4 (infeasible sum intersection).
+  const infeasibleSum = new SudokuConstraint.Container([
+    new SudokuConstraint.Shape('4x4'),
+    new SudokuConstraint.Cage(9, 'R1C1', 'R1C2', 'R1C3'),
+    new SudokuConstraint.Cage(2, 'R1C1', 'R1C2'),
+  ]);
+  const sumSolver = SudokuBuilder.build(infeasibleSum, { logLevel: 1 });
+  const sumLogs = sumSolver.debugState().logs;
+  const falseLog = sumLogs.find(
+    l => l.loc === '_addSumIntersectionHandler' && l.msg === 'Add: False');
+  assert.ok(falseLog, 'expected _addSumIntersectionHandler False log');
+  assert.ok(falseLog.args, 'expected args on _addSumIntersectionHandler False log');
+  assert.equal(typeof falseLog.args.totalSum, 'number');
+  assert.equal(typeof falseLog.args.min, 'number');
+  assert.equal(typeof falseLog.args.max, 'number');
+
+  // RequiredValues requiring two 1s across two non-peer cells forces both cells to 1,
+  // emptying remaining values and deleting the RequiredValues handler.
+  const reqConstraint = new SudokuConstraint.Container([
+    new SudokuConstraint.Shape('4x4'),
+    new SudokuConstraint.ContainAtLeast('1_1', 'R1C1', 'R3C3'),
+  ]);
+  const reqSolver = SudokuBuilder.build(reqConstraint, { logLevel: 1 });
+  const reqLogs = reqSolver.debugState().logs;
+  const delLog = reqLogs.find(l => l.loc === '_optimizeRequiredValues' && l.msg?.startsWith('Delete'));
+  assert.ok(delLog, 'expected _optimizeRequiredValues Delete log');
+  assert.equal(delLog.msg, 'Delete (no more values): RequiredValues');
+});
+
 logSuiteComplete('engine_debug_state');

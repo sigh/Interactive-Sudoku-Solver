@@ -203,8 +203,8 @@ export class CandidateSelector {
         msg: 'Root node',
         args: {
           cell: cellOrder[cellOffset],
-          value: LookupTables.toValue(value),
-          count
+          value: this._debugLogger.value(value),
+          count,
         },
         cells: [cellOrder[cellOffset]],
       }, 2);
@@ -365,8 +365,8 @@ export class CandidateSelector {
 
   _logSelectNextCandidate(msg, cell, value, count, cellDepth, isNewNode) {
     const args = {
-      cell: this._geometry.makeCellIdFromIndex(cell),
-      value: LookupTables.toValue(value),
+      cell: this._debugLogger.cellId(cell),
+      value: this._debugLogger.value(value),
       numOptions: count,
       cellDepth: cellDepth,
       isNewNode: isNewNode,
