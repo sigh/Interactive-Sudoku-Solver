@@ -152,4 +152,37 @@ await runTest('optimizer debug logs include args for infeasible sum intersection
   assert.equal(delLog.msg, 'Delete (no more values): RequiredValues');
 });
 
+await runTest('DebugLogger snapshots log.cells as owned Uint16Array', () => {
+  const solver = SudokuBuilder.build(makeEasyClassicConstraint(), { logLevel: 1 });
+  solver.debugState(); // drain setup logs
+
+  const backing = new Uint16Array([1, 2, 3, 4]);
+  const view = backing.subarray(1, 3);
+  solver.debugLogger().log({ loc: 'test', msg: 'view', cells: view });
+  solver.debugLogger().log({ loc: 'test', msg: 'plain', cells: [5, 6] });
+
+  // Mutating the source view must not affect the already-logged entry.
+  backing.fill(99);
+
+  const logs = solver.debugState().logs;
+  assert.equal(logs.length, 2);
+  assert.ok(logs[0].cells instanceof Uint16Array);
+  assert.deepEqual(Array.from(logs[0].cells), [2, 3]);
+  assert.ok(logs[1].cells instanceof Uint16Array);
+  assert.deepEqual(Array.from(logs[1].cells), [5, 6]);
+});
+
+await runTest('SudokuSolver.estimatedCountSolutions forwards seed deterministically', () => {
+  const constraint = new SudokuConstraint.Container([
+    new SudokuConstraint.Shape('4x4'),
+    new SudokuConstraint.Given('R1C1', 1),
+  ]);
+  const s1 = SudokuBuilder.build(constraint);
+  const s2 = SudokuBuilder.build(constraint);
+  const est1 = s1.estimatedCountSolutions(8, 42);
+  const est2 = s2.estimatedCountSolutions(8, 42);
+  assert.equal(est1, est2);
+  assert.deepEqual(s1.state().estimate, s2.state().estimate);
+});
+
 logSuiteComplete('engine_debug_state');

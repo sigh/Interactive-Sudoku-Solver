@@ -54,9 +54,9 @@ export class SudokuSolver {
     });
   }
 
-  estimatedCountSolutions(maxSamples) {
+  estimatedCountSolutions(maxSamples, seed) {
     return this._runCountFn(() => {
-      return this._internalSolver.estimatedCountSolutions(maxSamples);
+      return this._internalSolver.estimatedCountSolutions(maxSamples, seed);
     });
   }
 
@@ -245,7 +245,7 @@ export class SudokuSolver {
 
 }
 
-class SudokuSolverUtil {
+export class SudokuSolverUtil {
   static gridToSolution(grid, valueOffset) {
     const solution = new Uint16Array(grid.length);
     for (let i = 0; i < grid.length; i++) {
@@ -317,6 +317,8 @@ class DebugLogger {
 
     level ||= 1;
     if (level > this.logLevel) return;
+
+    if (data.cells) data.cells = Uint16Array.from(data.cells);
 
     this._pendingDebugLogs.push(data);
   }
