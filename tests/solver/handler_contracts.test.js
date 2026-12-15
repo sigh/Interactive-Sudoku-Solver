@@ -173,4 +173,28 @@ await runTest('handlers do not mutate cells or add own properties during search'
   }
 });
 
+await runTest('handler constructor validation rejects NaN/out-of-range inputs and preserves invariants', () => {
+  const { InvalidConstraintError } = HandlerModule;
+  assert.throws(() => new HandlerModule.Skyscraper([0, 1], NaN), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.Skyscraper([0, 1], 1.5), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.HiddenSkyscraper([0, 1], NaN), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.Lockout(NaN, [0, 1, 2]), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.Lockout(-1, [0, 1, 2]), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.SumLine([0, 1], false, NaN), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.SumLine([0, 1], false, 0), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.SumLine([0, 1], false, 31), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.Indexing(0, [1, 2], NaN), InvalidConstraintError);
+
+  // JigsawPiece stores cells as Uint16Array like all other handlers.
+  const jigsaw = new HandlerModule.JigsawPiece([0, 1, 2, 3]);
+  assert.ok(jigsaw.cells instanceof Uint16Array);
+
+  // Rellik with a sum beyond the max possible sum for its cell count and geometry
+  // skips remainder bitset allocation during initialize.
+  const solver = SudokuBuilder.build(
+    SudokuParser.parseString('.Shape~9x9.RellikCage~25~R1C1~R1C2~R1C3'));
+  const rellik = solver._internalSolver._handlerSet.getAllofType(HandlerModule.Rellik)[0];
+  assert.equal(rellik._wordCount, 0);
+});
+
 logSuiteComplete('Handler structural contracts');

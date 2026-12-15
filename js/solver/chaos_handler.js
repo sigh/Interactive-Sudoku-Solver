@@ -227,13 +227,14 @@ export class ChaosConstruction extends SudokuConstraintHandler {
     this._regionShardState.configure(this._regionCellOffset, this._regionShardOffset);
 
     // === Persistent across calls ===
-    // Dirty labels accumulate here across rescans until connectivity consumes them.
-    this._connectivityDirtyRegionsMask = 0;
     // Visited-set with O(1) reset: a stamp equal to _visitId means "visited this
     // pass". It survives between calls (the generation avoids re-zeroing), so it
     // is persistent state, not scratch.
     this._visitId = 0;
     this._visitMarks = new Uint16Array(numGridCells);
+
+    // Per-call dirty-region bitmask (reset at the start of enforceConsistency).
+    this._connectivityDirtyRegionsMask = 0;
 
     // === Per-call derived state, rebuilt each pass and consumed by later phases.
     //     Grouped into two bundles so the pipeline passes 2 objects, not ~9 arrays;
@@ -1186,6 +1187,10 @@ export class ChaosArrow extends SudokuConstraintHandler {
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
+    if (!this._regionShardState) {
+      throw new InvalidConstraintError(
+        'ChaosArrow requires ChaosConstruction region shard state.');
+    }
     this._offset += geometry.valueOffset;
     const regionCellOffset = this._regionCellOffset;
     const maxArmCells = this._regionArms.reduce((sum, arm) => sum + arm.length, 0)

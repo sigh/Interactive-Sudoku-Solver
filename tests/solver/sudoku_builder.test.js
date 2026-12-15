@@ -577,7 +577,7 @@ await runTest('Between produces Between handler', () => {
 
 await runTest('Lockout produces Lockout handler', () => {
   const constraint = new SudokuConstraint.Container([
-    new SudokuConstraint.Lockout('R1C1', 'R2C1', 'R3C1'),
+    new SudokuConstraint.Lockout(4, 'R1C1', 'R2C1', 'R3C1'),
   ]);
   const handlers = buildHandlers(constraint);
   assert.ok(hasHandler(handlers, 'Lockout'));

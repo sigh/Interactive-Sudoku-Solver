@@ -310,14 +310,19 @@ await runTest('Skyscraper short row visibility=1 requires first cell >= numCells
 // =============================================================================
 
 await runTest('Skyscraper should work on long rows (numCells > numValues)', () => {
-  // 12 cells but only values 1-9
+  // 12 cells across a 3x4 grid with values 1-9 (duplicates allowed).
   const context = new GridTestContext({ gridSize: [3, 4], numValues: 9 });
   const cells = context.cells();
   const handler = new Skyscraper(cells, 2);
 
   const result = context.initializeHandler(handler);
-
   assert.equal(result, true, 'should initialize for long row');
+
+  // Enforce consistency with a valid 2-visible assignment (5 then 9, rest <= 9).
+  context.grid.fill(valueMask(1));
+  context.grid[0] = valueMask(5);
+  context.grid[1] = valueMask(9);
+  assert.equal(handler.enforceConsistency(context.grid, createAccumulator()), true);
 });
 
 // =============================================================================

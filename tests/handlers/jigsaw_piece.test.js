@@ -17,10 +17,11 @@ const buildHandlers = (constraint) => {
   return [...SudokuBuilder._handlers(constraintMap, geometry)];
 };
 
-await runTest('JigsawPiece: stores the cells array as-is, unlike the base handler', () => {
+await runTest('JigsawPiece: stores cells as a Uint16Array like all other handlers', () => {
   const cells = [3, 1, 4];
   const handler = new JigsawPiece(cells);
-  assert.equal(handler.cells, cells);
+  assert.ok(handler.cells instanceof Uint16Array);
+  assert.deepEqual(Array.from(handler.cells), cells);
 });
 
 await runTest('JigsawPiece: is a marker handler that never blocks solving', () => {

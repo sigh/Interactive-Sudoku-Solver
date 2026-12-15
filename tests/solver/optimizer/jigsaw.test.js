@@ -295,7 +295,7 @@ await runTest('_makeJigsawLawOfLeftoverHandlers: restricted grid uses row region
   optimizer._addPerfectAllDifferentHandlers(
     tempHandlerSet, geometry, effectiveValues);
   const effectiveValueCount =
-    optimizer._effectiveValueCount(effectiveValues, geometry);
+    optimizer._effectiveValueInfo(effectiveValues, geometry).count;
   assert.equal(effectiveValueCount, 4);
 
   const result = optimizer._makeJigsawLawOfLeftoverHandlers(
@@ -329,7 +329,7 @@ await runTest('_makeJigsawLawOfLeftoverHandlers: skips restricted path when effe
   optimizer._addPerfectAllDifferentHandlers(
     tempHandlerSet, geometry, effectiveValues);
   const effectiveValueCount =
-    optimizer._effectiveValueCount(effectiveValues, geometry);
+    optimizer._effectiveValueInfo(effectiveValues, geometry).count;
   assert.equal(effectiveValueCount, 4);
   assert.equal(effectiveValueCount, geometry.numValues,
     'effectiveValueCount should equal numValues for standard grid');

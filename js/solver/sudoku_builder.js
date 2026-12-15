@@ -1031,7 +1031,8 @@ export class SudokuBuilder {
 
         case 'Pair':
           {
-            cells = constraint.cells.map(c => c && geometry.parseCellId(c).cellIndex);
+            cells = constraint.cells.filter(Boolean)
+              .map(c => geometry.parseCellId(c).cellIndex);
             for (let i = 1; i < cells.length; i++) {
               yield new HandlerModule.BinaryConstraint(
                 cells[i - 1], cells[i],
@@ -1042,7 +1043,8 @@ export class SudokuBuilder {
 
         case 'PairX':
           {
-            cells = constraint.cells.map(c => c && geometry.parseCellId(c).cellIndex);
+            cells = constraint.cells.filter(Boolean)
+              .map(c => geometry.parseCellId(c).cellIndex);
             yield new HandlerModule.BinaryPairwise(
               constraint.key, ...cells);
           }

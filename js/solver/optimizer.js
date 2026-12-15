@@ -879,10 +879,6 @@ export class SudokuConstraintOptimizer {
     };
   }
 
-  _effectiveValueCount(effectiveValues, geometry) {
-    return this._effectiveValueInfo(effectiveValues, geometry).count;
-  }
-
   // Promote AllDifferent handlers to PerfectAllDifferent as appropriate.
   _addPerfectAllDifferentHandlers(handlerSet, geometry, effectiveValues) {
     for (const h of

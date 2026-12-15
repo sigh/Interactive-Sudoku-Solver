@@ -774,7 +774,7 @@ export class PerfectAllDifferent extends SudokuConstraintHandler {
 
   candidateFinders(grid, geometry) {
     return [
-      new CandidateFinders.House(this.cells, grid, -1)
+      new CandidateFinders.House(this.cells)
     ];
   }
 }
@@ -1344,26 +1344,28 @@ export class Skyscraper extends SudokuConstraintHandler {
     this._allStates = null;
     this._zeroMask = 0;
 
-    if (0 >= this._numVisible) {
+    if (!Number.isInteger(this._numVisible) || this._numVisible <= 0) {
       throw new InvalidConstraintError('Skyscraper visibility target must be > 0');
     }
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     const allValues = HandlerUtil.cellsAllValues(initialGridCells, this.cells);
+    if (!allValues) return false;
     this._numValues = LookupTables.maxValue(allValues);
     this._maxValue = LookupTables.fromValue(this._numValues);
     this._zeroMask = geometry.valueOffset < 0 ? 1 : 0;
     // Can't see more buildings than exist.
     if (this._numVisible > this.cells.length) return false;
 
-    // Terminal max height must be >= numCells (the minimum possible max
-    // with numCells distinct values). For full rows this equals maxValue.
+    // Terminal max height must be >= min(numCells, numValues) (for full or
+    // longer rows this equals maxValue).
     const numCells = this.cells.length;
-    this._terminalMask = (1 << this._numValues) - (1 << (numCells - 1));
+    const minMaxHeight = Math.min(numCells, this._numValues);
+    this._terminalMask = (1 << this._numValues) - (1 << (minMaxHeight - 1));
 
     [this._forwardStates, this._backwardStates, this._allStates] = (
-      this.constructor._makeStateArrays(this._numValues, this._numVisible));
+      this.constructor._makeStateArrays(numCells, this._numVisible));
     return true;
   }
 
@@ -1375,16 +1377,20 @@ export class Skyscraper extends SudokuConstraintHandler {
   //   avoid having to clear arrays in the middle of the algorithm.
   // - We also return a buffer covering all the states so that it can easily
   //   be cleared at the start of the algorithm.
-  static _makeStateArrays(numValues, target) {
+  static _makeStateArrays(numCells, target) {
+    const needed = numCells * 2 * target;
+    if (this._baseBuffer.length < needed) {
+      this._baseBuffer = new Uint16Array(needed);
+    }
     const buffer = this._baseBuffer;
     const matrix0 = [];
     const matrix1 = [];
-    for (let i = 0; i < numValues; i++) {
+    for (let i = 0; i < numCells; i++) {
       matrix0.push(buffer.subarray(i * target, (i + 1) * target));
       matrix1.push(buffer.subarray(
-        (numValues + i) * target, (numValues + i + 1) * target));
+        (numCells + i) * target, (numCells + i + 1) * target));
     }
-    return [matrix0, matrix1, buffer.subarray(0, numValues * 2 * target)];
+    return [matrix0, matrix1, buffer.subarray(0, needed)];
   }
 
   enforceConsistency(grid, pQueue) {
@@ -1544,6 +1550,10 @@ export class HiddenSkyscraper extends SudokuConstraintHandler {
   constructor(cells, firstHiddenValue) {
     super(cells);
     this._firstHiddenValue = +firstHiddenValue;
+    if (!Number.isInteger(this._firstHiddenValue)) {
+      throw new InvalidConstraintError(
+        'Invalid HiddenSkyscraper value: ' + firstHiddenValue);
+    }
     this._targetV = -1;
   }
 
@@ -1648,7 +1658,13 @@ export class Lunchbox extends SudokuConstraintHandler {
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     const sum = this._sum;
     const allValues = HandlerUtil.cellsAllValues(initialGridCells, this.cells);
+    if (!allValues) return false;
     const effectiveNumValues = LookupTables.maxValue(allValues);
+
+    if (Lunchbox._validSettings.length < this.cells.length) {
+      Lunchbox._validSettings = new Uint16Array(this.cells.length);
+      Lunchbox._cellValues = new Uint16Array(this.cells.length);
+    }
 
     this._isHouse = this.cells.length === effectiveNumValues;
     this._valueOffset = geometry.valueOffset;
@@ -1892,8 +1908,7 @@ export class Lunchbox extends SudokuConstraintHandler {
 // optimize for it.
 export class JigsawPiece extends SudokuConstraintHandler {
   constructor(cells) {
-    super();
-    this.cells = cells;
+    super(cells);
   }
 }
 
@@ -2270,6 +2285,9 @@ export class Lockout extends SudokuConstraintHandler {
   constructor(minDiff, cells) {
     super(cells);
     this._minDiff = +minDiff;
+    if (!Number.isInteger(this._minDiff) || this._minDiff < 0) {
+      throw new InvalidConstraintError('Invalid Lockout minDiff: ' + minDiff);
+    }
     this._ends = [cells[0], cells[cells.length - 1]]
     this._mids = cells.slice(1, cells.length - 1)
     this._binaryConstraint = null;
@@ -2749,14 +2767,14 @@ export class SumLine extends SudokuConstraintHandler {
     super(cells);
     this._sum = +sum;
 
-    if (this._sum > 30) {
-      // A sum of 30 fits within a 32-bit state.
-      throw new InvalidConstraintError('SumLine sum must at most 30');
+    if (!Number.isInteger(this._sum) || this._sum <= 0 || this._sum > 30) {
+      // A sum of 1..30 fits within a 32-bit state.
+      throw new InvalidConstraintError('SumLine sum must be an integer in 1..30');
     }
 
     // In a loop, all partial sums are valid initial states.
     // In a line, the partial sum must start at 0.
-    this._initialState = loop ? (1 << sum) - 1 : 1;
+    this._initialState = loop ? (1 << this._sum) - 1 : 1;
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
@@ -2950,6 +2968,9 @@ export class Indexing extends SudokuConstraintHandler {
     this._controlCell = controlCell;
     this._indexedCells = indexedCells;
     this._indexedValue = +indexedValue;
+    if (!Number.isInteger(this._indexedValue)) {
+      throw new InvalidConstraintError('Invalid Indexing value: ' + indexedValue);
+    }
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
@@ -4181,7 +4202,7 @@ export class Rellik extends SudokuConstraintHandler {
     if (!Number.isInteger(this._sum) || this._sum < 0) {
       throw new InvalidConstraintError('Invalid sum for Rellik constraint: ' + sum);
     }
-    this._wordCount = (this._sum >>> 5) + 1;
+    this._wordCount = 0;
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
@@ -4190,7 +4211,14 @@ export class Rellik extends SudokuConstraintHandler {
       throw new InvalidConstraintError(
         'Rellik cage cells must be mutually exclusive');
     }
-    if (Rellik._remainderWords.length < this._wordCount) {
+    // Mutually exclusive cells can sum to at most the largest k distinct values.
+    // A larger target sum can never be achieved, so skip bitset allocation.
+    const k = Math.min(this.cells.length, geometry.numValues);
+    const maxVal = geometry.numValues + geometry.valueOffset;
+    const maxPossibleSum = k * (2 * maxVal - k + 1) / 2;
+    this._wordCount = this._sum > maxPossibleSum ? 0 : (this._sum >>> 5) + 1;
+
+    if (this._wordCount > 0 && Rellik._remainderWords.length < this._wordCount) {
       Rellik._remainderWords = new Uint32Array(this._wordCount);
     }
     // Values that are forced to be in this cage.
@@ -4199,11 +4227,13 @@ export class Rellik extends SudokuConstraintHandler {
   }
 
   enforceConsistency(grid, pQueue) {
+    if (this._wordCount === 0) return true;
     return this._enforce(grid, grid[this._forcedState], pQueue);
   }
 
   // Record `values` as known to be present in the cage.
   addForcedValues(grid, values, pQueue) {
+    if (this._wordCount === 0) return true;
     const combined = grid[this._forcedState] | values;
     if (combined === grid[this._forcedState]) return true;
     return this._enforce(grid, combined, pQueue);
