@@ -381,7 +381,7 @@ class InternalSolver {
       handler: h,
       numCells: h.cells.length,
       name: h.constructor.name,
-      cells: h.cells.join(','),
+      cells: h.cells,
     }));
     keyed.sort((a, b) => {
       // Put the handlers with the least cells first.
@@ -392,12 +392,18 @@ class InternalSolver {
         return a.numCells - b.numCells;
       }
       // After this it doesn't matter, as long as it is deterministic.
-      // There still might be equal handlers after comparing cells and
-      // the handler type, but that is ok.
+      // Use locale-independent code-unit order on class names and numeric
+      // order on cells. There still might be equal handlers after comparing
+      // cells and the handler type, but that is ok.
       if (a.name !== b.name) {
-        return a.name.localeCompare(b.name);
+        return a.name < b.name ? -1 : 1;
       }
-      return a.cells.localeCompare(b.cells);
+      const aCells = a.cells;
+      const bCells = b.cells;
+      for (let i = 0; i < aCells.length; i++) {
+        if (aCells[i] !== bCells[i]) return aCells[i] - bCells[i];
+      }
+      return 0;
     });
     for (let i = 0; i < keyed.length; i++) handlers[i] = keyed[i].handler;
 

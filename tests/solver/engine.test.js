@@ -822,6 +822,22 @@ await runTest('cell priorities boost linked cell pairs', () => {
   assert.equal(priorities[regionCells[3]], 7);
 });
 
+await runTest('_setUpHandlers sorts by cell count, ASCII class name, and numeric cells', () => {
+  class BHandler extends SudokuConstraintHandler { }
+  class aHandler extends SudokuConstraintHandler { }
+  const geometry = CellGeometry.fromGridSize(4);
+  const h10 = new BHandler([10]);
+  const h2 = new BHandler([2]);
+  const hLower = new aHandler([0]);
+  const hTwo = new BHandler([0, 1]);
+
+  const solver = new SudokuSolver([hTwo, h10, hLower, h2], geometry);
+  const ordered = [...solver._internalSolver._handlerSet].slice(0, 4);
+
+  // 1-cell handlers before 2-cell; ASCII 'B' (66) before 'a' (97); numeric 2 before 10.
+  assert.deepEqual(ordered, [h2, h10, hLower, hTwo]);
+});
+
 // ============================================================================
 // setProgressCallback
 // ============================================================================
