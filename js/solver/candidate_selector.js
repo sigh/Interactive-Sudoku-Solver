@@ -531,10 +531,9 @@ export class CandidateSelector {
       }
 
       // If a value has been particularly conflict-prone recently, prefer
-      // searching cells that contain that value.
-      if (values & maxValue) {
-        scoreUnnormalized += maxValueScoreScaled;
-      }
+      // searching cells that contain that value. Keep branchless to avoid
+      // branch mispredictions on the cell scan.
+      scoreUnnormalized += ((values & maxValue) !== 0) * maxValueScoreScaled;
 
       if (scoreUnnormalized > maxScore * count) {
         bestOffset = i;
