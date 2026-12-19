@@ -105,7 +105,11 @@ export class SearchPriority extends SudokuConstraintHandler {
     // and is not invoked during solving or any other calculations.
     super();
     this._priorityCells = cells;
-    this._priority = priority;
+    this._priority = +priority;
+    if (!Number.isInteger(this._priority) ||
+      this._priority < 0 || this._priority > 0x1fffffff) {
+      throw new InvalidConstraintError('Invalid SearchPriority: ' + priority);
+    }
   }
 
   priority() {

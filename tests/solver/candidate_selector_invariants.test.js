@@ -475,4 +475,64 @@ await runTest('CandidateFinders.RequiredValue skips fixed placements and reflect
   }
 });
 
+await runTest('CandidateSelector ignores invalid or stale step guides atomically', async () => {
+  const { SudokuParser } = await import('../../js/sudoku_parser.js');
+  const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js');
+
+  // Out-of-domain guide value must not overwrite a given or fabricate a false solution.
+  const solver = SudokuBuilder.build(SudokuParser.parseText('.Shape~1x1~2~Raw.~R1C1_1'));
+  const step = solver.nthStep(0, new Map([[1, { depth: 0, cell: 0, value: 2 }]]));
+  assert.deepEqual(step.pencilmarks, [1]);
+  assert.equal(step.isSolution, true);
+
+  // Unit-level checks for out-of-range values and fixed-cell guides with values.
+  const context = new GridTestContext({ gridSize: 4 });
+  const allValues = context.lookupTables.allValues;
+  const { selector } = makeSelector(context);
+  const gridState = context.createGrid({ fill: allValues });
+  gridState[0] = 1 << 0;
+  gridState[1] = (1 << 1) | (1 << 2);
+
+  // Advance past fixed cell 0 to depth 1.
+  const [depth1] = select(selector, 0, gridState, null, true);
+  assert.equal(depth1, 1);
+
+  // Stale fixed cell 0 with a value must not apply its value to cell 1.
+  {
+    const stepState = { step: 0, stepGuides: new Map([[0, { depth: 1, cell: 0, value: 3 }]]) };
+    const [, value] = select(selector, 1, gridState, stepState, true);
+    assert.equal(selector.getCellAtDepth(1), 1);
+    assert.equal(value, 1 << 1);
+  }
+
+  // Out-of-range value (33 would alias bit 0) is ignored.
+  {
+    const stepState = { step: 0, stepGuides: new Map([[0, { depth: 1, cell: 1, value: 33 }]]) };
+    const [, value] = select(selector, 1, gridState, stepState, true);
+    assert.equal(value, 1 << 1);
+  }
+
+  // Non-integer value or cell rejects the entire guide atomically.
+  {
+    const stepState = { step: 0, stepGuides: new Map([[0, { depth: 1, cell: 2, value: 1.5 }]]) };
+    const [, value] = select(selector, 1, gridState, stepState, true);
+    assert.equal(selector.getCellAtDepth(1), 1);
+    assert.equal(value, 1 << 1);
+  }
+  {
+    const stepState = { step: 0, stepGuides: new Map([[0, { depth: 1, cell: 1.5, value: 3 }]]) };
+    const [, value] = select(selector, 1, gridState, stepState, true);
+    assert.equal(selector.getCellAtDepth(1), 1);
+    assert.equal(value, 1 << 1);
+  }
+
+  // Valid guide value in domain is applied.
+  {
+    const stepState = { step: 0, stepGuides: new Map([[0, { depth: 1, cell: 1, value: 3 }]]) };
+    const [, value] = select(selector, 1, gridState, stepState, true);
+    assert.equal(selector.getCellAtDepth(1), 1);
+    assert.equal(value, 1 << 2);
+  }
+});
+
 logSuiteComplete('CandidateSelector invariants');

@@ -574,33 +574,36 @@ export class CandidateSelector {
 
   _adjustForStepState(stepState, gridState, cellOrder, cellDepth, cellOffset, value) {
     const guide = stepState.stepGuides.get(stepState.step);
-    let adjusted = false;
-
     if (!guide || guide.depth !== cellDepth) {
-      return [cellOffset, value, adjusted];
+      return [cellOffset, value, false];
     }
 
-    // If there is a cell guide, then use that.
-    if (Number.isInteger(guide.cell)) {
-      const newCellOffset = cellOrder.indexOf(guide.cell, cellDepth);
-      if (newCellOffset !== -1) {
-        cellOffset = newCellOffset;
-        adjusted = true;
+    let nextOffset = cellOffset;
+    let hasCell = false;
+    if (guide.cell !== undefined) {
+      if (!Number.isInteger(guide.cell)) return [cellOffset, value, false];
+      nextOffset = cellOrder.indexOf(guide.cell, cellDepth);
+      if (nextOffset === -1) return [cellOffset, value, false];
+      hasCell = true;
+    }
+
+    const cellValues = gridState[cellOrder[nextOffset]];
+    if (guide.value !== undefined) {
+      if (!Number.isInteger(guide.value) ||
+        guide.value < 1 || guide.value > this._geometry.numValues) {
+        return [cellOffset, value, false];
       }
+      const nextValue = LookupTables.fromValue(guide.value);
+      if (!(cellValues & nextValue)) return [cellOffset, value, false];
+      return [nextOffset, nextValue, true];
     }
 
-    if (Number.isInteger(guide.value)) {
-      // Use the value from the guide.
-      value = LookupTables.fromValue(guide.value);
-      adjusted = true;
-    } else if (adjusted) {
-      // Or if we switched to a guide cell then choose a value which is valid
-      // for that cell.
-      const cellValues = gridState[cellOrder[cellOffset]];
-      value = cellValues & -cellValues;
+    if (hasCell) {
+      // Switched to a guide cell: choose a valid value for that cell.
+      return [nextOffset, cellValues & -cellValues, true];
     }
 
-    return [cellOffset, value, adjusted];
+    return [cellOffset, value, false];
   }
 
   _findCustomCandidates(gridState, cellOrder, cellDepth, result) {

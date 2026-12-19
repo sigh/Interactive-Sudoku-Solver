@@ -184,6 +184,10 @@ await runTest('handler constructor validation rejects NaN/out-of-range inputs an
   assert.throws(() => new HandlerModule.SumLine([0, 1], false, 0), InvalidConstraintError);
   assert.throws(() => new HandlerModule.SumLine([0, 1], false, 31), InvalidConstraintError);
   assert.throws(() => new HandlerModule.Indexing(0, [1, 2], NaN), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.SearchPriority([0], -1), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.SearchPriority([0], NaN), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.SearchPriority([0], 1.5), InvalidConstraintError);
+  assert.throws(() => new HandlerModule.SearchPriority([0], 0x20000000), InvalidConstraintError);
 
   // JigsawPiece stores cells as Uint16Array like all other handlers.
   const jigsaw = new HandlerModule.JigsawPiece([0, 1, 2, 3]);
