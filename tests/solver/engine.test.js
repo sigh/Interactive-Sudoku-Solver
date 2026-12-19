@@ -524,7 +524,7 @@ await runTestCases('estimatedCountSolutions sample rule is exactly unbiased', [
   do {
     internal.reset();  // Same starting state (conflict scores) every run.
     const sample = internal._estimateSample(
-      sampler, exactSelector, tailDepth, budget, { observe() { } });
+      sampler, exactSelector, tailDepth, budget, { observePath() { } });
     expectation += options.probability() * sample.solutions;
     assert.equal(sample.exact, tailDepth === 0);
     assert.equal(sampler.hasTail, false, 'no exact search remains pending');
@@ -1277,6 +1277,43 @@ await runTest('estimatedCountSolutions avoids numerator overflow on representabl
   assert.equal(buildText('.Shape~17x15~16~Raw').estimatedCountSolutions(1), expected);
   assert.equal(buildText('.Shape~17x15~16~Raw').estimatedCountSolutions(16), expected);
   assert.equal(buildText('.Shape~17x15~16~Raw').estimatedCountSolutions(70), expected);
+});
+
+await runTest('estimatedCountSolutions avoids NaN when overflowing paths fail or update subtree estimates', () => {
+  const buildText = (text) => buildSolver(SudokuParser.parseString(text));
+  // 289 cells: first 256+ unconstrained cells push path weight to Infinity
+  // before the low-priority contradiction on row 17 fails with solutionCount=0.
+  const solver = buildText(
+    '.Shape~17x17~16~Raw.Palindrome~RHCE~RHCF.Palindrome~RHCF~RHCG' +
+    '.AllDifferent~RHCE~RHCG.SearchPriority~0~RHCE~RHCF~RHCG');
+  const internal = solver._internalSolver;
+  let observedSizes = null;
+  const origEstimateSample = internal._estimateSample;
+  internal._estimateSample = function (...args) {
+    observedSizes = args[4];
+    return origEstimateSample.apply(this, args);
+  };
+
+  assert.equal(solver.estimatedCountSolutions(8, 1), 0);
+  assert.equal(solver.state().estimate.solutions, 0);
+  assert.ok(observedSizes, 'expected SubtreeSizeEstimates to be observed');
+  for (let g = 0; g < observedSizes._sum.length; g++) {
+    assert.equal(Number.isNaN(observedSizes._sum[g]), false, `NaN in sizes._sum[${g}]`);
+  }
+});
+
+await runTest('estimatedCountSolutions does not underflow sampleWeight to NaN after an Infinity sample', () => {
+  const solver = buildSolver(makeEmptyGridConstraint('4x4'));
+  const internal = solver._internalSolver;
+  let call = 0;
+  internal._estimateSample = () => {
+    const solutions = (call === 0 || call === 1150) ? Infinity : 0;
+    call++;
+    return { solutions, exact: false, countedTail: false };
+  };
+
+  assert.equal(solver.estimatedCountSolutions(1152, 1), Infinity);
+  assert.equal(solver.state().estimate.solutions, Infinity);
 });
 
 await runTest('immediate domain wipeout reports progressRatio 1 without inflating sampler progress', () => {

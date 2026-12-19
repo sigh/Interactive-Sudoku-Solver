@@ -146,12 +146,13 @@ export class LookupTables {
     const NUM_BITS_BASE64 = 6;
     const keyArr = new Uint8Array(
       Base64Codec.lengthOf6BitArray(numValues * numValues));
+    const baseInv = new Uint16Array(numValues);
 
     this.forBinaryKey = memoize((key) => {
       const table = new Uint16Array(combinations);
-      const tableInv = new Uint16Array(combinations);
 
       keyArr.fill(0);
+      baseInv.fill(0);
       Base64Codec.decodeTo6BitArray(key, keyArr);
 
       // Populate base cases, where there is a single value set.
@@ -161,7 +162,7 @@ export class LookupTables {
         for (let j = 0; j < numValues; j++) {
           const v = keyArr[keyIndex] & 1;
           table[1 << i] |= v << j;
-          tableInv[1 << j] |= v << i;
+          baseInv[j] |= v << i;
 
           keyArr[keyIndex] >>= 1;
           if (++vIndex === NUM_BITS_BASE64) {
@@ -171,10 +172,24 @@ export class LookupTables {
         }
       }
 
+      let isSymmetric = true;
+      for (let i = 0; i < numValues; i++) {
+        if (table[1 << i] !== baseInv[i]) {
+          isSymmetric = false;
+          break;
+        }
+      }
+
       // To fill in the rest, OR together all the valid settings for each value
-      // set.
+      // set. Symmetric relations share a single table.
       for (let i = 1; i < combinations; i++) {
         table[i] = table[i & (i - 1)] | table[i & -i];
+      }
+      if (isSymmetric) return [table, table];
+
+      const tableInv = new Uint16Array(combinations);
+      for (let i = 0; i < numValues; i++) tableInv[1 << i] = baseInv[i];
+      for (let i = 1; i < combinations; i++) {
         tableInv[i] = tableInv[i & (i - 1)] | tableInv[i & -i];
       }
       return [table, tableInv];

@@ -1217,7 +1217,7 @@ class InternalSolver {
         weightedSum /= 2;
         weightSum /= 2;
       }
-      if (Number.isFinite(sample.solutions) &&
+      if (Number.isFinite(weightedSum) && Number.isFinite(sample.solutions) &&
         !Number.isFinite(weightedSum + sample.solutions * sampleWeight)) {
         weightedSum /= 2;
         weightSum /= 2;
@@ -1278,17 +1278,11 @@ class InternalSolver {
 
     // Learn where future samples can afford exact counting. A search that
     // ran out of budget must cost at least that budget to finish.
-    const weights = sampler.weights;
+    sizes.observePath(
+      sampler.weights, sampler.guesses, endLeaves, failedDepth, failedBudget);
     const endWeight = sampler.getPathWeight();
-    for (let g = 0; g <= sampler.guesses; g++) {
-      let leaves = endWeight / weights[g] * endLeaves;
-      if (g <= failedDepth) {
-        leaves = Math.max(leaves, weights[failedDepth] / weights[g] * failedBudget);
-      }
-      sizes.observe(g, leaves);
-    }
     return {
-      solutions: endWeight * solutionCount,
+      solutions: solutionCount ? endWeight * solutionCount : 0,
       exact: sampler.guesses === 0,
       countedTail,
     };
@@ -1323,9 +1317,26 @@ class SubtreeSizeEstimates {
     this._count = new Uint32Array(maxDepth + 1);
   }
 
-  observe(depth, leaves) {
-    this._sum[depth] += leaves;
-    this._count[depth]++;
+  static _scaleLeaves(weights, hiDepth, loDepth, baseLeaves) {
+    if (!baseLeaves) return 0;
+    if (hiDepth === loDepth) return baseLeaves;
+    const denom = weights[loDepth];
+    return Number.isFinite(denom) ? weights[hiDepth] / denom * baseLeaves : Infinity;
+  }
+
+  observePath(weights, endDepth, endLeaves, failedDepth, failedBudget) {
+    const sum = this._sum;
+    const count = this._count;
+    for (let g = 0; g <= endDepth; g++) {
+      let leaves = SubtreeSizeEstimates._scaleLeaves(weights, endDepth, g, endLeaves);
+      if (g <= failedDepth) {
+        leaves = Math.max(
+          leaves,
+          SubtreeSizeEstimates._scaleLeaves(weights, failedDepth, g, failedBudget));
+      }
+      sum[g] += leaves;
+      count[g]++;
+    }
   }
 
   // First depth where estimated cost fits the budget; Infinity means keep guessing.

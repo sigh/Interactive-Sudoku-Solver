@@ -261,9 +261,19 @@ await runTest('forBinaryKey not-equal: should be symmetric', () => {
   const key = binaryKey((a, b) => a !== b, 4);
   const [table, tableInv] = tables.forBinaryKey(key);
 
-  // For symmetric constraints, table and tableInv should be equal
-  for (let i = 0; i < 16; i++) {
-    assert.equal(table[i], tableInv[i], `tables should match at index ${i}`);
+  // Symmetric relations share a single table instance.
+  assert.strictEqual(table, tableInv, 'symmetric key should share forward/inverse table');
+});
+
+await runTest('forBinaryKey shares table iff relation is symmetric', () => {
+  const tables = LookupTables.get(4);
+  for (const fn of [(a, b) => a === b, (a, b) => Math.abs(a - b) >= 2, () => true, () => false]) {
+    const [table, tableInv] = tables.forBinaryKey(binaryKey(fn, 4));
+    assert.strictEqual(table, tableInv);
+  }
+  for (const fn of [(a, b) => a < b, (a, b) => a <= b, (a, b) => a * 2 === b]) {
+    const [table, tableInv] = tables.forBinaryKey(binaryKey(fn, 4));
+    assert.notStrictEqual(table, tableInv);
   }
 });
 

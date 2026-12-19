@@ -1056,14 +1056,10 @@ export class BinaryPairwise extends SudokuConstraintHandler {
     return this._enableHiddenSingles;
   }
 
-  static _isKeySymmetric = memoize((key, numValues) => {
+  static _isKeySymmetric(key, numValues) {
     const [table0, table1] = LookupTables.get(numValues).forBinaryKey(key);
-    for (let i = 0; i < numValues; i++) {
-      const v = 1 << i;
-      if (table0[v] !== table1[v]) return false;
-    }
-    return true;
-  });
+    return table0 === table1;
+  }
 
   static _tableIsAllDifferent(table, numValues) {
     for (let i = 0; i < numValues; i++) {
