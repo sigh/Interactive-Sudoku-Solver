@@ -232,6 +232,78 @@ await runTest('three arrows complete true candidates without exploring redundant
   assert.equal(solver.state().done, true);
 });
 
+await runTest('solveAllPossibilities matches exhaustive counts with parent-frame pruning across thresholds, custom branches, and var cells', () => {
+  const cases = [
+    // Ordinary multi-solution 4x4 (k=1 and k=2)
+    { input: '.Shape~4x4.~R1C1_1', thresholds: [1, 2, 5] },
+    // 0-indexed 4x4 with cages and thermo
+    { input: '.Shape~4x4~0-3.Cage~3~R1C1~R1C2.Thermo~R3C3~R3C4~R4C4', thresholds: [1, 2] },
+    // FullRank exercises RequiredValue custom candidate branches
+    { input: '.Shape~4x4.FullRank~R1~3', thresholds: [1, 2] },
+    // Partial 6x6 Yin-Yang exercises variable search cells
+    { input: '.Shape~6x6~2~YinYang.~R1C1_1~R1C2_1~R2C2_2~R4C4_1~R5C5_2', thresholds: [1, 2] },
+    // Partial 6x6 Killer exercises House custom candidate branches
+    { input: '.Shape~6x6.Cage~10~R1C1~R1C2~R2C1.Cage~9~R1C3~R1C4~R2C4.Cage~11~R3C1~R3C2~R4C1.Cage~12~R4C4~R5C4~R5C5.Cage~7~R6C5~R6C6.~R1C1_4~R6C1_1', thresholds: [1, 2] },
+  ];
+
+  for (const { input, thresholds } of cases) {
+    const solver = SudokuBuilder.build(SudokuParser.parseText(input));
+    const internal = solver._internalSolver;
+    const numSearchCells = internal._numSearchCells;
+    const numValues = internal._geometry.numValues;
+    const valueOffset = internal._geometry.valueOffset;
+
+    // Collect all solutions via exhaustive search (SeenCandidateSet disabled).
+    const allSolutions = [];
+    internal.reset();
+    internal.run(null, (grid) => {
+      allSolutions.push(Array.from(grid, v => Math.clz32(1) - Math.clz32(v)));
+    });
+    const allowedKeys = new Set(allSolutions.map(s => s.join(',')));
+
+    for (const threshold of thresholds) {
+      const expected = new Uint8Array(numSearchCells * numValues);
+      for (const sol of allSolutions) {
+        for (let i = 0; i < numSearchCells; i++) {
+          const idx = i * numValues + sol[i];
+          if (expected[idx] < threshold) expected[idx]++;
+        }
+      }
+
+      const deliveredKeys = new Set();
+      const observed = new Uint8Array(numSearchCells * numValues);
+      solver.setProgressCallback((data) => {
+        for (const sol of data?.solutions ?? []) {
+          const indices = Array.from(sol, v => v - 1 - valueOffset);
+          const key = indices.join(',');
+          assert.ok(allowedKeys.has(key), `${input} k=${threshold}: invalid witness`);
+          assert.ok(!deliveredKeys.has(key), `${input} k=${threshold}: duplicate witness`);
+          deliveredKeys.add(key);
+          for (let i = 0; i < numSearchCells; i++) {
+            const idx = i * numValues + indices[i];
+            if (observed[idx] < threshold) observed[idx]++;
+          }
+        }
+      }, 4);
+
+      const actual = solver.solveAllPossibilities(threshold);
+      solver.setProgressCallback(null, 0);
+
+      assert.deepEqual(actual, expected, `${input} k=${threshold}: counts mismatch`);
+      assert.deepEqual(observed, expected, `${input} k=${threshold}: witness counts mismatch`);
+
+      const { counters } = solver.state();
+      assert.equal(deliveredKeys.size, counters.solutions,
+        `${input} k=${threshold}: delivered witness count mismatch`);
+      assert.ok(Math.abs((counters.progressRatio + counters.branchesIgnored) - 1) < 1e-6,
+        `${input} k=${threshold}: progressRatio + branchesIgnored = ${counters.progressRatio + counters.branchesIgnored}`);
+    }
+
+    assert.equal(solver.countSolutions(), allSolutions.length,
+      `${input}: countSolutions after solveAllPossibilities`);
+  }
+});
+
 // ============================================================================
 // validateLayout
 // ============================================================================

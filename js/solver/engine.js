@@ -824,6 +824,7 @@ class InternalSolver {
     const progressFrequencyMask = this._progress.frequencyMask;
     const recStack = this._recStack;
     const counters = this.counters;
+    const seenCandidateSet = this._seenCandidateSet;
     let { recDepth, iterationCounter, selection: resumeSelection } =
       this._resumePosition;
 
@@ -834,6 +835,14 @@ class InternalSolver {
       this._currentRecFrame = recFrame;
       let grid = recFrame.gridCells;
       const isNewNode = recFrame.newNode;
+      // When revisiting a parent frame, grid holds the union of all remaining
+      // siblings (tried options were already removed). If every remaining
+      // candidate is already saturated, skip all remaining siblings at once.
+      if (seenCandidateSet.enabledInSolver && !isNewNode &&
+          !seenCandidateSet.hasInterestingSolutions(grid)) {
+        counters.branchesIgnored += recFrame.progressRemaining;
+        continue;
+      }
 
       const { nextDepth, value, count } = resumeSelection ??
         this._candidateSelector.selectNextCandidate(
@@ -951,11 +960,10 @@ class InternalSolver {
         continue;
       }
 
-      if (this._seenCandidateSet.enabledInSolver) {
-        if (!this._seenCandidateSet.hasInterestingSolutions(grid)) {
-          counters.branchesIgnored += progressDelta;
-          continue;
-        }
+      if (seenCandidateSet.enabledInSolver &&
+          !seenCandidateSet.hasInterestingSolutions(grid)) {
+        counters.branchesIgnored += progressDelta;
+        continue;
       }
 
       // If we've enforced all cells, then we have a solution!
