@@ -206,7 +206,9 @@ export class NFAConstraint extends SudokuConstraintHandler {
       for (let w = 0; w < layerSize; w++) {
         const stored = layerWords[nextBase + w];
         const word = reuse ? stored & scratchWords[w] : scratchWords[w];
-        if (word !== stored) {
+        // Bitwise XOR avoids signed/unsigned mismatch when bit 31 is set
+        // (`stored` is Uint32; `&` produces signed Int32).
+        if (word ^ stored) {
           layerWords[nextBase + w] = word;
           layerChanged = true;
         }
@@ -266,7 +268,7 @@ export class NFAConstraint extends SudokuConstraintHandler {
             }
           }
         }
-        if (keptWord !== origWord) {
+        if (keptWord ^ origWord) {
           layerWords[base + wordIndex] = keptWord;
           layerChanged = true;
         }

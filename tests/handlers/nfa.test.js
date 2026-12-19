@@ -594,6 +594,61 @@ await runTest('NFAConstraint recomputes after a cell regains values', () => {
   assert.deepEqual(grid2, [valueMask(1, 3), valueMask(2, 4)]);
 });
 
+await runTest('NFAConstraint memo reuse handles 31/32/33/63/64-state bit-31 boundaries', () => {
+  // Build an NFA with `numStates` states where state `numStates - 1` (bit 31
+  // of word 0 or word 1 for 32/64 states) is reachable at every middle step
+  // and participates in accepting paths. Repeated narrow/widen sequences must
+  // match a freshly constructed handler.
+  const numCells = 6;
+  const all = valueMask(1, 2, 3);
+  const sequences = [
+    [all, all, all, all, all, all],
+    [valueMask(1, 2), all, all, all, all, all],
+    [valueMask(1), all, valueMask(1, 2), all, all, all],
+    [valueMask(1), valueMask(1), valueMask(1, 2), all, valueMask(1, 3), all],
+    [valueMask(1), valueMask(1), valueMask(2), all, valueMask(1, 3), all],
+    // Widen back to force full recomputation after narrowing.
+    [all, all, valueMask(1, 2), all, all, all],
+    [all, all, all, all, valueMask(3), all],
+  ];
+
+  for (const numStates of [31, 32, 33, 63, 64]) {
+    const nfa = new NFA();
+    const highState = numStates - 1;
+    nfa.addStartId(0);
+    // Symbol 1 moves along the full chain so all states exist; symbol 2 jumps
+    // directly to `highState` and self-loops there; symbol 3 moves from
+    // `highState` back to state 1.
+    for (let s = 0; s < highState; s++) {
+      nfa.addTransition(s, s + 1, new NFA.Symbol(1));
+      nfa.addTransition(s, highState, new NFA.Symbol(2));
+    }
+    nfa.addTransition(highState, highState, new NFA.Symbol(1));
+    nfa.addTransition(highState, highState, new NFA.Symbol(2));
+    nfa.addTransition(highState, 1, new NFA.Symbol(3));
+    nfa.addAcceptId(highState);
+    nfa.addAcceptId(1);
+
+    const cnfa = compressNFA(nfa);
+    assert.equal(cnfa.numStates, numStates);
+    const cells = Array.from({ length: numCells }, (_, i) => i);
+    const reused = new NFAConstraint([cells], cnfa);
+    assert.equal(reused.initialize(null, null, geometry(3), null), true);
+
+    for (const seq of sequences) {
+      const gReused = seq.slice();
+      const gFresh = seq.slice();
+      const fresh = new NFAConstraint([cells], cnfa);
+      fresh.initialize(null, null, geometry(3), null);
+
+      const okReused = reused.enforceConsistency(gReused, createAccumulator());
+      const okFresh = fresh.enforceConsistency(gFresh, createAccumulator());
+      assert.equal(okReused, okFresh, `ok mismatch for ${numStates} states`);
+      assert.deepEqual(gReused, gFresh, `grid mismatch for ${numStates} states`);
+    }
+  }
+});
+
 // =============================================================================
 // NFAConstraint initialize symbol check
 // =============================================================================
