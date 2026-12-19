@@ -1059,10 +1059,8 @@ export class BinaryPairwise extends SudokuConstraintHandler {
   static _isKeySymmetric = memoize((key, numValues) => {
     const [table0, table1] = LookupTables.get(numValues).forBinaryKey(key);
     for (let i = 0; i < numValues; i++) {
-      for (let j = i + 1; j < numValues; j++) {
-        const v = 1 << i | 1 << j;
-        if (table0[v] !== table1[v]) return false;
-      }
+      const v = 1 << i;
+      if (table0[v] !== table1[v]) return false;
     }
     return true;
   });
@@ -2946,9 +2944,13 @@ export class ValueIndexing extends SudokuConstraintHandler {
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
-    const numCells = this._indexedCells.length;
+    // Positions past geometry.maxValue() can never be selected by controlCell.
+    const maxReachable = Math.min(this._indexedCells.length, geometry.maxValue());
+    if (this._indexedCells.length > maxReachable) {
+      this._indexedCells = this._indexedCells.slice(0, maxReachable);
+    }
     const shift = -geometry.valueOffset;
-    const mask = ((1 << numCells) - 1) << shift;
+    const mask = ((1 << maxReachable) - 1) << shift;
     if (!(initialGridCells[this._controlCell] &= mask)) return false;
 
     this._controlShift = shift;
@@ -3017,12 +3019,21 @@ export class Indexing extends SudokuConstraintHandler {
     }
     this._indexedMask = LookupTables.fromOffsetValue(
       this._indexedValue, geometry.valueOffset);
-    // Clamp control cell to the line length so that N is always a valid index.
-    // With offset, external value N maps to internal bit (N - offset - 1).
-    // External values 1..lineLength are valid, so allowed bits shift by -offset.
+    // Clamp control cell to the reachable line length so that N is always a
+    // valid index. Cells beyond geometry.maxValue() can never be selected, so
+    // they cannot hold the indexed value.
     const lineLength = this._indexedCells.length;
+    const maxReachable = Math.min(lineLength, geometry.maxValue());
+    for (let i = maxReachable; i < lineLength; i++) {
+      if (!(initialGridCells[this._indexedCells[i]] &= ~this._indexedMask)) {
+        return false;
+      }
+    }
+    if (lineLength > maxReachable) {
+      this._indexedCells = this._indexedCells.slice(0, maxReachable);
+    }
     const shift = -geometry.valueOffset;
-    const allowedMask = ((1 << lineLength) - 1) << shift;
+    const allowedMask = ((1 << maxReachable) - 1) << shift;
     if (!(initialGridCells[this._controlCell] &= allowedMask)) return false;
 
     this._controlShift = shift;

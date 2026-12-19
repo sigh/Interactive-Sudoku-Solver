@@ -1118,4 +1118,10 @@ await runTest('ConnectedValues multi-set: multi-value sets are rejected', () => 
     InvalidConstraintError);
 });
 
+await runTest('ConnectedValues rejects sizes >= 65536 without Uint16Array wraparound', () => {
+  const solver = new SimpleSolver();
+  assert.equal(solver.countSolutions('.Shape~2x2~2~Raw.ConnectedValues~~1~65536'), 0);
+  assert.equal(solver.countSolutions('.Shape~2x2~2~Raw.ConnectedValues~~1~65537'), 0);
+});
+
 logSuiteComplete('connected_values.test.js');

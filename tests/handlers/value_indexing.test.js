@@ -283,4 +283,29 @@ await runTest('ValueIndexing offset: control shifted with offset -1', () => {
   assert.equal(grid[1], valueMask(3), 'control should be int 3 (ext 2)');
 });
 
+await runTest('ValueIndexing handles lines with 31, 32, and 33 indexed positions', () => {
+  for (const indexedLen of [31, 32, 33]) {
+    const geometry = CellGeometry.fromGridSize(2, 18, 2, 0, CellGeometry.RAW_GRID_TYPE);
+    const context = new GridTestContext({ geometry });
+    const indexed = Array.from({ length: indexedLen }, (_, i) => i + 2);
+    const handler = new ValueIndexing(0, 1, ...indexed);
+    assert.equal(context.initializeHandler(handler), true, `len=${indexedLen}`);
+
+    const grid = context.grid;
+    grid.fill(valueMask(1));
+    assert.equal(handler.enforceConsistency(grid, createAccumulator()), true, `enforce len=${indexedLen}`);
+    assert.equal(grid[0], valueMask(1));
+    assert.equal(grid[1], valueMask(1));
+  }
+
+  // Zero-based alphabet (0..1) has maxValue=1, so only indexed[0] is reachable.
+  const geometry0 = CellGeometry.fromGridSize(2, 18, 2, -1, CellGeometry.RAW_GRID_TYPE);
+  const context0 = new GridTestContext({ geometry: geometry0 });
+  const indexed0 = Array.from({ length: 32 }, (_, i) => i + 2);
+  const handler0 = new ValueIndexing(0, 1, ...indexed0);
+  assert.equal(context0.initializeHandler(handler0), true);
+  // Only internal 2 (ext 1) is a valid 1-based position.
+  assert.equal(context0.grid[1], valueMask(2));
+});
+
 logSuiteComplete('value_indexing.test.js');

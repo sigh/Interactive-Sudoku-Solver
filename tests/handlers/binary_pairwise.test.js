@@ -157,4 +157,16 @@ await runTest('exactCombinationsTable rejects incompatible pairs and triples', (
   assert.equal(handler.enforceConsistency(context.grid, createAccumulator()), false);
 });
 
+await runTest('BinaryPairwise rejects asymmetric relations even when pairwise unions match', () => {
+  // a <= b on 2 values has table0[1|2] === table1[1|2] === {1,2}, yet is asymmetric.
+  const leKey = fnToBinaryKey((a, b) => a <= b, 2);
+  assert.equal(BinaryPairwise._isKeySymmetric(leKey, 2), false);
+
+  const handler = new BinaryPairwise(leKey, [0, 1]);
+  assert.throws(() => handler.validate(2), /must be symmetric/);
+
+  const eqKey = fnToBinaryKey((a, b) => a === b, 2);
+  assert.equal(BinaryPairwise._isKeySymmetric(eqKey, 2), true);
+});
+
 logSuiteComplete('binary_pairwise.test.js');

@@ -106,6 +106,9 @@ export class NFAConstraint extends SudokuConstraintHandler {
     const layerSize = cnfa.startingStates.words.length;
     this._layerSize = layerSize;
     this._layerWords = new Uint32Array((steps.length + 1) * layerSize);
+    if (NFAConstraint._scratchWords.length < layerSize) {
+      NFAConstraint._scratchWords = new Uint32Array(layerSize);
+    }
 
     // Memo of the last successful call (handler_docs/nfa.md §8): each step's
     // values on return, for which `_layerWords` holds the filtered layers.
@@ -122,9 +125,6 @@ export class NFAConstraint extends SudokuConstraintHandler {
       throw new InvalidConstraintError(
         `NFA has ${this._cnfa.numSymbols} symbols but requires ` +
         `${geometry.numValues + 1} symbols. Ensure the NFA is compiled as multiSegment.`);
-    }
-    if (NFAConstraint._scratchWords.length < this._layerSize) {
-      NFAConstraint._scratchWords = new Uint32Array(this._layerSize);
     }
     // The segment break is the symbol just past the real values (see nfa_builder's
     // segmentBreakSymbol), so its mask bit is numValues.

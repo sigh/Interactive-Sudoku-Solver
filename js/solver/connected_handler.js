@@ -106,7 +106,6 @@ export class ConnectedValues extends SudokuConstraintHandler {
       }
       return LookupTables.fromOffsetValuesArray(values, geometry.valueOffset);
     });
-    this._sizes = Uint16Array.from(this._sets.values(), size => size || 0);
     // With multiple sets, a decided cell's candidates must identify one set.
     const numSets = this._valueMasks.length;
     let allSetsMask = 0;
@@ -142,8 +141,14 @@ export class ConnectedValues extends SudokuConstraintHandler {
     }
 
     // Disjoint sets need disjoint non-empty regions: sizes (each >= 1) summing
-    // past the layer are unsatisfiable.
-    return this._sizes.reduce((a, b) => a + (b || 1), 0) <= numCells;
+    // past the layer are unsatisfiable. Check before narrowing to Uint16Array.
+    let minRequiredCells = 0;
+    for (const size of this._sets.values()) {
+      minRequiredCells += size || 1;
+    }
+    if (minRequiredCells > numCells) return false;
+    this._sizes = Uint16Array.from(this._sets.values(), size => size || 0);
+    return true;
   }
 
   enforceConsistency(grid, pQueue) {

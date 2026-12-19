@@ -479,4 +479,19 @@ await runTest('Indexing offset: zero offset leaves value unchanged', () => {
   assert.equal(grid[0], valueMask(2, 4));
 });
 
+await runTest('Indexing handles lines with 32+ indexed positions without shift wraparound', () => {
+  const geometry = CellGeometry.fromGridSize(2, 18, 2, 0, CellGeometry.RAW_GRID_TYPE);
+  const context = new GridTestContext({ geometry });
+  const indexed = Array.from({ length: 33 }, (_, i) => i + 1);
+  const handler = new Indexing(0, indexed, 2);
+  assert.equal(context.initializeHandler(handler), true);
+
+  // Control cell keeps valid positions 1..2; unreachable cells (index >= 2) lose indexed value 2.
+  assert.equal(context.grid[0], valueMask(1, 2));
+  assert.equal(context.grid[1], valueMask(1, 2));
+  assert.equal(context.grid[2], valueMask(1, 2));
+  assert.equal(context.grid[3], valueMask(1));
+  assert.equal(context.grid[33], valueMask(1));
+});
+
 logSuiteComplete('indexing.test.js');
