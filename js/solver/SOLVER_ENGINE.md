@@ -149,8 +149,11 @@ this interface:
   provides nesting-scoped scratch storage shared within one solver; composites
   that invoke children while holding scratch pass `scratchPool.nested()` to
   them.
-- **`candidateFinders(grid, geometry)`** — optional hook for handlers that can
+- **`candidateFinders(geometry)`** — optional hook for handlers that can
   nominate branch choices that are better than a single cell/value guess.
+  Finders are initialized once per `CandidateSelector` and reused across
+  searches, so their cell sets must be purely structural (never filtered by a
+  branch's transient grid domains).
 - **`idStr`** — stable identity used by `HandlerSet` to deduplicate handlers.
   Equivalent handlers should share an ID; unrelated handlers must not collide.
 - **`essential`** — defaults to `true`. Optimizer-added performance handlers

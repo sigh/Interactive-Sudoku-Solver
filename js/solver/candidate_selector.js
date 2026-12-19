@@ -444,11 +444,6 @@ export class CandidateSelector {
       } else {
         value = values & -values;
       }
-
-      // Wait until our first guess to initialize the candidate finder set.
-      if (!this._candidateFinderSet.initialized) {
-        this._candidateFinderSet.initialize(gridState);
-      }
     }
 
     const conflictScores = this._conflictScores.scores;
@@ -460,6 +455,9 @@ export class CandidateSelector {
     //  - Have non-zero conflict scores (and thus score). If the score is 0,
     //    that means that no other cells have a non-zero score.
     if (isNewNode && count > 2 && conflictScores[cell] > 0 && !this._optionSelector) {
+      if (!this._candidateFinderSet.initialized) {
+        this._candidateFinderSet.initialize();
+      }
       let score = conflictScores[cell] / count;
 
       const state = this._candidateSelectionStates[cellDepth];
@@ -672,11 +670,11 @@ class CandidateFinderSet {
     this._markId = 1;
   }
 
-  initialize(gridState) {
+  initialize() {
     const geometry = this._geometry;
     const finders = [];
     for (const h of this._handlerSet) {
-      finders.push(...h.candidateFinders(gridState, geometry));
+      finders.push(...h.candidateFinders(geometry));
     }
     this._finders = finders;
 
@@ -723,21 +721,7 @@ class CandidateFinderBase {
   }
 }
 
-export class CandidateFinders {
-  static filterCellsByValue(cells, grid, valueMask) {
-    let numCells = cells.length;
-    let result = [];
-    for (let i = 0; i < numCells; i++) {
-      const v = grid[cells[i]];
-      // Include the cell if it is contained in the mask and is not fixed.
-      if ((v & valueMask) && (v & (v - 1))) {
-        result.push(cells[i]);
-      }
-    }
-    if (result.length === 1) result.pop();
-    return result;
-  }
-}
+export class CandidateFinders {}
 
 CandidateFinders.RequiredValue = class RequiredValue extends CandidateFinderBase {
   constructor(cells, value, multiplier) {
@@ -757,7 +741,9 @@ CandidateFinders.RequiredValue = class RequiredValue extends CandidateFinderBase
     let maxCS = 0;
     for (let i = 0; i < numCells; i++) {
       const cell = cells[i];
-      if (grid[cell] & value) {
+      const v = grid[cell];
+      if (v & value) {
+        if (v === value) return false;
         count++;
         const conflictScore = conflictScores[cell];
         if (conflictScore > maxCS) maxCS = conflictScore;

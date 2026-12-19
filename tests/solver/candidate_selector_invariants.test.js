@@ -6,7 +6,8 @@ import { GridTestContext } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
-const { CandidateSelector, ConflictScores } = await import('../../js/solver/candidate_selector.js');
+const { CandidateSelector, CandidateFinders, SamplingCandidateSelector, ConflictScores } =
+  await import('../../js/solver/candidate_selector.js');
 const { SudokuConstraint } = await import('../../js/sudoku_constraint.js');
 const { ChaosConstruction } = await import('../../js/solver/chaos_handler.js');
 
@@ -423,6 +424,55 @@ await runTest('CandidateSelector ignores step guide whose cell is already fixed'
   assert.equal(value, nominatedValue);
   assert.equal(count, 3);
   assert.equal(selector._candidateSelectionFlags[1], 1);
+});
+
+await runTest('SamplingCandidateSelector does not initialize candidate finders', () => {
+  const context = new GridTestContext({ gridSize: 4 });
+  const { geometry } = context;
+  const numSearchCells = geometry.totalCells();
+  let calls = 0;
+  const handler = {
+    candidateFinders: () => {
+      calls++;
+      return [];
+    },
+    linkedSearchCells: () => [],
+  };
+
+  const sampler = new SamplingCandidateSelector(
+    geometry, numSearchCells, [handler], makeDebugLogger(), 1);
+  const conflictScores = new ConflictScores(new Array(numSearchCells).fill(10), geometry.numValues);
+  sampler.reset(conflictScores);
+  sampler.startSample(Infinity);
+
+  const gridState = context.createGrid({ fill: context.lookupTables.allValues });
+  select(sampler, 0, gridState, null, true);
+
+  assert.equal(calls, 0);
+  assert.equal(sampler._candidateFinderSet.initialized, false);
+});
+
+await runTest('CandidateFinders.RequiredValue skips fixed placements and reflects live domains', () => {
+  const value = 1 << 0;
+  const finder = new CandidateFinders.RequiredValue([0, 1, 2, 3], value, 1);
+  const conflictScores = [10, 20, 30, 40];
+  const makeResult = () => ({ score: 0, value: 0, cells: new Uint16Array(4), numCells: 0 });
+
+  // If the value is already fixed in one of the cells, do not branch on it.
+  {
+    const grid = [value, value | (1 << 1), 1 << 2, 1 << 3];
+    const result = makeResult();
+    assert.equal(finder.maybeFindCandidate(grid, conflictScores, result), false);
+  }
+
+  // Subsequent wider domains must return all eligible cells dynamically.
+  {
+    const grid = [value | (1 << 1), value | (1 << 2), value | (1 << 3), 1 << 3];
+    const result = makeResult();
+    assert.equal(finder.maybeFindCandidate(grid, conflictScores, result), true);
+    assert.equal(result.value, value);
+    assert.deepEqual(Array.from(result.cells.subarray(0, result.numCells)), [0, 1, 2]);
+  }
 });
 
 logSuiteComplete('CandidateSelector invariants');

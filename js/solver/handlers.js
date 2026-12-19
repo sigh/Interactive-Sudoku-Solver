@@ -72,7 +72,7 @@ export class SudokuConstraintHandler {
     return this.cells.length;
   }
 
-  candidateFinders(grid, geometry) {
+  candidateFinders(geometry) {
     return [];
   }
 
@@ -782,7 +782,7 @@ export class PerfectAllDifferent extends SudokuConstraintHandler {
     return this.cells;
   }
 
-  candidateFinders(grid, geometry) {
+  candidateFinders(geometry) {
     return [
       new CandidateFinders.House(this.cells)
     ];
@@ -4158,7 +4158,7 @@ export class FullRank extends SudokuConstraintHandler {
     return this._tieMode === FullRank.TIE_MODE.NONE ? this._enforceUniqueRanks(grid) : true;
   }
 
-  candidateFinders(grid, geometry) {
+  candidateFinders(geometry) {
     if (!this._rankSets.length) return [];
 
     const finders = [];
@@ -4193,8 +4193,7 @@ export class FullRank extends SudokuConstraintHandler {
       for (let i = 0; i < 4; i++) {
         if (flags[i]) {
           finders.push(new CandidateFinders.RequiredValue(
-            CandidateFinders.filterCellsByValue(edgeRegions[i], grid, value),
-            value, multiplier));
+            edgeRegions[i], value, multiplier));
         }
       }
     }

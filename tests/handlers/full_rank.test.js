@@ -15,6 +15,8 @@ import {
 
 const { FullRank } = await import('../../js/solver/handlers.js');
 const { CellGeometry } = await import('../../js/cell_geometry.js');
+const { SudokuParser } = await import('../../js/sudoku_parser.js');
+const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js');
 
 //////////////////////////////////////////////////////////////////////////////
 // buildEntries tests
@@ -1228,6 +1230,73 @@ await runTest('FullRank unclued enforcement should not count empty masked domain
         grid, acc, viable, viable.length, handler._rankSets[0].givens[0]),
       false,
     );
+  }
+});
+
+await runTest('FullRank retains complete placement choices across estimatedCountSolutions and reuse', () => {
+  const build = (text) => SudokuBuilder.build(SudokuParser.parseText(text));
+  const collectSolutions = (solver) => {
+    const solutions = [];
+    for (let i = 0; ; i++) {
+      const sol = solver.nthSolution(i);
+      if (!sol) break;
+      solutions.push(Array.from(sol).join(','));
+    }
+    return solutions.sort();
+  };
+
+  // Direct regressions where restricted tail searches previously cached
+  // filtered RequiredValue cell lists and dropped solutions.
+  {
+    const solver = build('.Shape~4x4.FullRank~R1~3');
+    const est = solver.estimatedCountSolutions(500, 15);
+    assert.equal(est, 9);
+    assert.equal(solver.state().estimate.exact, true);
+    assert.equal(solver.countSolutions(), 9);
+  }
+
+  const cases = [
+    ['.Shape~4x4.FullRank~R1~1', 150, 3],
+    ['.Shape~4x4.FullRank~R1~3', 500, 15],
+    ['.Shape~4x4.FullRank~R1~~3', 500, 15],
+    ['.Shape~4x4.FullRank~C4~~7', 500, 7],
+    ['.Shape~4x4.FullRank~R1~3.FullRank~C4~10', 500, 5],
+    ['.Shape~4x4.FullRankTies~none.FullRank~R1~3', 500, 15],
+    ['.Shape~4x4.FullRankTies~any.FullRank~R1~3', 500, 15],
+  ];
+
+  for (const [puzzle, maxSamples, seed] of cases) {
+    const expectedSolutions = collectSolutions(build(puzzle));
+    const expectedSupport = Array.from(build(puzzle).solveAllPossibilities());
+
+    const solver = build(puzzle);
+    const est = solver.estimatedCountSolutions(maxSamples, seed);
+    if (solver.state().estimate.exact) {
+      assert.equal(est, expectedSolutions.length, `${puzzle} exact estimate mismatch`);
+    }
+    assert.equal(solver.countSolutions(), expectedSolutions.length, `${puzzle} count mismatch after estimate`);
+    assert.deepEqual(collectSolutions(solver), expectedSolutions, `${puzzle} solution set mismatch after estimate`);
+    assert.deepEqual(
+      Array.from(solver.solveAllPossibilities()),
+      expectedSupport,
+      `${puzzle} support mismatch after estimate`,
+    );
+  }
+});
+
+await runTest('FullRank retains complete placement choices when validateLayout precedes search', () => {
+  const build = (text) => SudokuBuilder.build(SudokuParser.parseText(text));
+
+  for (const puzzle of [
+    '.Shape~4x4.NoBoxes.FullRank~R2~6',
+    '.Shape~4x4.NoBoxes.FullRank~R3~7',
+    '.Shape~4x4.NoBoxes.FullRank~R3~5',
+    '.Shape~4x4.FullRank~R1~3',
+  ]) {
+    const expected = build(puzzle).countSolutions();
+    const solver = build(puzzle);
+    solver.validateLayout();
+    assert.equal(solver.countSolutions(), expected, `${puzzle} count mismatch after validateLayout`);
   }
 });
 
