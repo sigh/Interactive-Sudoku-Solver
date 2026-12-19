@@ -634,6 +634,62 @@ await runTest('estimatedCountSolutions with a frozen budget is plain Knuth sampl
   }
 });
 
+await runTest('estimatedCountSolutions propagates the root once and reuses it across samples', () => {
+  const cases = [
+    // Large enough to stay in plain sampling (zero tails): exact 1 propagation total.
+    { input: '.Shape~6x6~2~YinYang.', expectZeroTails: true },
+    // Exercises custom candidate finders and exact tails alongside root reuse.
+    { input: '.Shape~4x4.FullRank~R1~3', expectZeroTails: false },
+    // Exercises composite Or handler state lanes across cached root samples.
+    { input: '.Shape~6x6.XSum~R1~10', expectZeroTails: true },
+  ];
+  for (const { input, expectZeroTails } of cases) {
+    const solver = SudokuBuilder.build(SudokuParser.parseText(input));
+    const internal = solver._internalSolver;
+    let totalPropCalls = 0;
+    let rootPropCalls = 0;
+    const origPropagate = internal._propagateAllCells.bind(internal);
+    internal._propagateAllCells = (gridState) => {
+      totalPropCalls++;
+      if (gridState !== internal._recStack[0].gridState) rootPropCalls++;
+      return origPropagate(gridState);
+    };
+
+    const est = solver.estimatedCountSolutions(32, 3);
+    const { estimate, counters } = solver.state();
+    assert.equal(rootPropCalls, 1, `${input}: root must propagate exactly once`);
+    if (expectZeroTails) {
+      assert.equal(estimate.samples, 32, `${input}: expected 32 samples`);
+      assert.equal(estimate.tails, 0, `${input}: expected no tails`);
+      assert.equal(totalPropCalls, 1, `${input}: expected no repeated root propagation`);
+    }
+    assert.ok(counters.nodesSearched >= 1);
+
+    // Cancellation mid-estimation must not leave stale state for later calls.
+    solver.setProgressCallback(() => { throw new Error('cancel'); }, 1);
+    assert.throws(() => solver.estimatedCountSolutions(64, 5), /cancel/);
+    solver.setProgressCallback(null, 0);
+
+    const fresh = SudokuBuilder.build(SudokuParser.parseText(input));
+    assert.equal(solver.estimatedCountSolutions(32, 3), est, `${input}: repeatable after cancel`);
+    assert.equal(solver.countSolutions(2), fresh.countSolutions(2), `${input}: countSolutions after estimate`);
+  }
+});
+
+await runTest('estimatedCountSolutions handles root contradictions cleanly', () => {
+  for (const input of ['.Shape~4x4.~R1C1_1~R1C2_1', '.Shape~4x4.Skyscraper~R1~5']) {
+    const solver = SudokuBuilder.build(SudokuParser.parseText(input));
+    const est = solver.estimatedCountSolutions(64, 1);
+    const { done, estimate, counters } = solver.state();
+    assert.equal(est, 0, `${input}: expected 0`);
+    assert.equal(done, true, `${input}: expected done`);
+    assert.equal(estimate.exact, true, `${input}: expected exact`);
+    assert.equal(estimate.samples, 0, `${input}: expected 0 samples`);
+    assert.equal(counters.nodesSearched, 1, `${input}: expected 1 node searched`);
+    assert.equal(counters.progressRatio, 1, `${input}: expected progressRatio 1`);
+  }
+});
+
 await runTest('estimatedCountSolutions seeds give different, deterministic sequences', () => {
   const constraint = makeEmptyGridConstraint('6x6');
   const run = (seed) => buildSolver(constraint)._internalSolver.estimatedCountSolutions(30, seed);

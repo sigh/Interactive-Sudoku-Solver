@@ -741,7 +741,9 @@ class InternalSolver {
   // { maxSolutions } with maxSolutions exceeding the current solution count,
   // or { step } when paused in a step run.
   // If in STATE_UNSTARTED, starts a fresh search; mode may be null for
-  // exhaustive, { maxSolutions }, { maxBacktracks }, or { step }.
+  // exhaustive, { maxSolutions }, { maxBacktracks }, or { step } (internal
+  // callers may also pass skipInitPropagation when _initialGridState is
+  // already propagated).
   // Any other state throws — call reset() first.
   //
   // onSolution(grid) is called for each solution found.
@@ -792,15 +794,12 @@ class InternalSolver {
       this._initStepState(mode.step);
     }
 
-    // Enforce constraints for all cells, unless initialization already left an
-    // empty cell (which also avoids dispatching uninitialized handlers).
-    let valid = frame0.gridCells.indexOf(0) === -1;
-    if (valid) {
-      const pQueue = this._propagationQueue;
-      pQueue.reset(false);
-      for (let i = 0; i < this._numSearchCells; i++) pQueue.addForCell(i);
-      valid = this._enforceConstraints(frame0.gridState, pQueue);
-    }
+    // Enforce constraints for all cells, unless the caller passed a state
+    // already propagated from the root (or initialization left an empty cell,
+    // which also avoids dispatching uninitialized handlers).
+    const valid = mode?.skipInitPropagation
+      ? true
+      : this._propagateAllCells(frame0.gridState);
 
     if (this._debugLogger.logLevel >= 2) {
       this._debugLogger.log({ loc: 'run', msg: 'Start run-loop' }, 2);
@@ -813,6 +812,19 @@ class InternalSolver {
       counters.progressRatio = 1;
       this._resumePosition.recDepth = 0;
     }
+  }
+
+  // Run full-grid propagation on gridState, returning false on contradiction
+  // or if any search cell already has an empty domain.
+  _propagateAllCells(gridState) {
+    const numSearchCells = this._numSearchCells;
+    const pQueue = this._propagationQueue;
+    pQueue.reset(false);
+    for (let i = 0; i < numSearchCells; i++) {
+      if (gridState[i] === 0) return false;
+      pQueue.addForCell(i);
+    }
+    return this._enforceConstraints(gridState, pQueue);
   }
 
   // Pure search loop — no initialisation, no state restoration.
@@ -1154,6 +1166,18 @@ class InternalSolver {
       tails: 0,
       exact: false,
     };
+    // Propagate the root once and reuse the snapshot across all samples.
+    // Includes variable cells and all handler state lanes.
+    const rootState = this._initialGridState.slice();
+    if (!this._propagateAllCells(rootState)) {
+      this.counters.nodesSearched++;
+      this.counters.progressRatioPrev += this.counters.progressRatio;
+      this.counters.progressRatio = 1;
+      this._state = InternalSolver.STATE_EXHAUSTED;
+      estimationState.exact = true;
+      return 0;
+    }
+
     const exactSelector = this._candidateSelector;
     const sampler = new SamplingCandidateSelector(
       this._geometry, this._numSearchCells, this._handlerSet, this._debugLogger, seed);
@@ -1175,7 +1199,7 @@ class InternalSolver {
       const budget = Math.max(1, Math.min(levelBudget, Math.floor(work * workFraction)));
 
       const sample = this._estimateSample(
-        sampler, exactSelector, sizes.affordableDepth(budget), budget, sizes);
+        sampler, exactSelector, sizes.affordableDepth(budget), budget, sizes, rootState);
       // Finishing a subtree does not mean the whole puzzle has been counted.
       this._state = sample.exact
         ? InternalSolver.STATE_EXHAUSTED : InternalSolver.STATE_INCOMPLETE;
@@ -1220,12 +1244,13 @@ class InternalSolver {
 
   // Make tailDepth random guesses, then count the remaining solutions exactly.
   // If the search exceeds its budget, guess once more and retry with half.
-  _estimateSample(sampler, exactSelector, tailDepth, budget, sizes) {
+  _estimateSample(sampler, exactSelector, tailDepth, budget, sizes, rootState = null) {
     const counters = this.counters;
     sampler.startSample(tailDepth);
     let solutionCount = 0;
     const onSolution = () => { solutionCount++; };
-    this._runFrom(this._initialGridState, sampler, 1, onSolution);
+    this._runFrom(
+      rootState ?? this._initialGridState, sampler, 1, onSolution, rootState !== null);
 
     let endLeaves = 1;  // A random path ends at one solution or conflict.
     let failedDepth = -1;  // Where the first exact search ran out of budget.
@@ -1272,7 +1297,7 @@ class InternalSolver {
   // Search from `state` for up to maxBacktracks additional backtracks (≥ 1).
   // True means no branches remain for this selector. The sampler also returns
   // true when it saves a grid for exact counting and stops choosing values.
-  _runFrom(state, selector, maxBacktracks, onSolution) {
+  _runFrom(state, selector, maxBacktracks, onSolution, skipInitPropagation = false) {
     if (!(maxBacktracks >= 1)) throw new Error(`invalid backtrack cap ${maxBacktracks}`);
     const initialGridState = this._initialGridState;
     const candidateSelector = this._candidateSelector;
@@ -1280,7 +1305,9 @@ class InternalSolver {
     this._candidateSelector = selector;
     try {
       this._resetRun();
-      this.run({ maxBacktracks: this.counters.backtracks + maxBacktracks }, onSolution);
+      this.run(
+        { maxBacktracks: this.counters.backtracks + maxBacktracks, skipInitPropagation },
+        onSolution);
       return this._state === InternalSolver.STATE_EXHAUSTED;
     } finally {
       this._initialGridState = initialGridState;
