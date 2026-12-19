@@ -602,6 +602,14 @@ export class SudokuConstraintOptimizer {
   }
 
   _makeCombinedSumHandlers(allSumHandlers, cellExclusions, geometry) {
+    // Two records can only merge when at least MIN_OVERLAP_COUNT cells of the
+    // smaller side have exclusion edges into the larger side, so shorter sums
+    // can never participate in a merge (nor collide with a >=12-cell merged key).
+    const MIN_OVERLAP_COUNT = 6;
+    const eligibleHandlers = allSumHandlers.filter(
+      h => h.cells.length >= MIN_OVERLAP_COUNT);
+    if (eligibleHandlers.length < 2) return [];
+
     // Bounded, greedy merge process:
     // - Assign a score to each record
     // - Only merge two records if the merged score is strictly better than BOTH inputs.
@@ -632,7 +640,7 @@ export class SudokuConstraintOptimizer {
       for (const c of cells) cellsBitSet.add(c);
 
       return {
-        key: key || keyFromSortedCells(cells),
+        key,
         cells, cellsBitSet,
         sum, range, dof,
         score: scoreOf(groups, dof),
@@ -644,12 +652,10 @@ export class SudokuConstraintOptimizer {
       // Disallow overlap.
       if (r1.cellsBitSet.hasIntersection(r2.cellsBitSet)) return false;
 
-      // Related iff there exists at least 6 cells with exclusion edges between
-      // the sets.
-      const MIN_OVERLAP_COUNT = 6;
+      // Related iff at least MIN_OVERLAP_COUNT cells of the smaller set have
+      // exclusion edges into the larger set (all records have >= MIN_OVERLAP_COUNT cells).
       const [small, big] = r2.cells.length < r1.cells.length
         ? [r2, r1] : [r1, r2];
-      if (small.cells.length < MIN_OVERLAP_COUNT) return false;
       let count = 0;
       for (const cell of small.cells) {
         if (cellExclusions.getBitSet(cell).hasIntersection(big.cellsBitSet)) {
@@ -695,15 +701,15 @@ export class SudokuConstraintOptimizer {
       });
     };
 
-    for (const h of allSumHandlers) {
+    for (const h of eligibleHandlers) {
       const cells = sortedArrayCopy(h.cells);
-
-      const r = recordFromCellsAndSum(cells, h.sum(), true);
-      if (!r) continue;
-
+      const key = keyFromSortedCells(cells);
       // Prefer first occurrence if duplicates exist.
-      if (activeByKey.has(r.key)) continue;
-      activeByKey.set(r.key, r);
+      if (activeByKey.has(key)) continue;
+
+      const r = recordFromCellsAndSum(cells, h.sum(), true, key);
+      if (!r) continue;
+      activeByKey.set(key, r);
     }
 
     // Initial candidate generation.

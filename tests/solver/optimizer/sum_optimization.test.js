@@ -986,4 +986,71 @@ await runTest('_replaceSizeSpecificSumHandlers: rejects out-of-range 1-cell sums
   checkSingleCellSum(g0to3, -32, 1, true);
 });
 
+await runTest('_makeCombinedSumHandlers: prefilters short sums and preserves eligible merges', () => {
+  const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
+  const geometry = CellGeometry.fromGridSize(9);
+  const cellExclusions = createExclusions(geometry.numGridCells);
+
+  // Two 6-cell groups across rows 0-1 in the same 6 columns: mutually exclusive
+  // within each row and across matching columns (6 exclusion edges >= MIN_OVERLAP_COUNT).
+  const row0Six = [0, 1, 2, 3, 4, 5];
+  const row1Six = [9, 10, 11, 12, 13, 14];
+  for (const row of [row0Six, row1Six]) {
+    for (let i = 0; i < row.length; i++) {
+      for (let j = i + 1; j < row.length; j++) {
+        cellExclusions.addMutualExclusion(row[i], row[j]);
+      }
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    cellExclusions.addMutualExclusion(row0Six[i], row1Six[i]);
+  }
+  const row0Five = [0, 1, 2, 3, 4];
+  const row1Five = [9, 10, 11, 12, 13];
+
+  // 5+5 and 5+6 are below the 6-cell boundary and must not merge.
+  assert.deepEqual(
+    optimizer._makeCombinedSumHandlers([
+      new SumHandlerModule.Sum(row0Five, 15),
+      new SumHandlerModule.Sum(row1Five, 15),
+    ], cellExclusions, geometry),
+    [],
+  );
+  assert.deepEqual(
+    optimizer._makeCombinedSumHandlers([
+      new SumHandlerModule.Sum(row0Five, 15),
+      new SumHandlerModule.Sum(row1Six, 21),
+    ], cellExclusions, geometry),
+    [],
+  );
+
+  // Duplicate 6-cell sums must not merge with themselves.
+  assert.deepEqual(
+    optimizer._makeCombinedSumHandlers([
+      new SumHandlerModule.Sum(row0Six, 21),
+      new SumHandlerModule.Sum([...row0Six].reverse(), 21),
+    ], cellExclusions, geometry),
+    [],
+  );
+
+  // Two eligible 6-cell sums merge into a 12-cell sum; adding unrelated short
+  // sums must produce the exact same result.
+  const h1 = new SumHandlerModule.Sum(row0Six, 21);
+  const h2 = new SumHandlerModule.Sum(row1Six, 21);
+  const merged = optimizer._makeCombinedSumHandlers([h1, h2], cellExclusions, geometry);
+  assert.equal(merged.length, 1);
+  assert.deepEqual([...merged[0].cells], [...row0Six, ...row1Six]);
+  assert.equal(merged[0].sum(), 42);
+
+  const mergedWithShort = optimizer._makeCombinedSumHandlers([
+    new SumHandlerModule.Sum([20, 21], 5),
+    h1,
+    new SumHandlerModule.Sum([30, 31, 32, 33, 34], 15),
+    h2,
+  ], cellExclusions, geometry);
+  assert.equal(mergedWithShort.length, 1);
+  assert.deepEqual([...mergedWithShort[0].cells], [...merged[0].cells]);
+  assert.equal(mergedWithShort[0].sum(), merged[0].sum());
+});
+
 logSuiteComplete('optimizer/sum_optimization');
