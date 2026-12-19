@@ -197,7 +197,7 @@ export class SudokuSolver {
       let result = null;
       this._timer.runTimed(() => {
         result = this._internalSolver.solveAllPossibilities(
-          solutions, candidateSupportThreshold || 1);
+          solutions, candidateSupportThreshold ?? 1);
       });
 
       // Send progress one last time to ensure all the solutions are sent.
@@ -792,12 +792,14 @@ class InternalSolver {
       this._initStepState(mode.step);
     }
 
-    // Enforce constraints for all cells.
-    const pQueue = this._propagationQueue;
-    pQueue.reset(false);
-    for (let i = 0; i < this._numSearchCells; i++) pQueue.addForCell(i);
-    if (!this._enforceConstraints(frame0.gridState, pQueue)) {
-      if (frame0.gridCells.indexOf(0) === -1) frame0.gridCells.fill(0);
+    // Enforce constraints for all cells, unless initialization already left an
+    // empty cell (which also avoids dispatching uninitialized handlers).
+    let valid = frame0.gridCells.indexOf(0) === -1;
+    if (valid) {
+      const pQueue = this._propagationQueue;
+      pQueue.reset(false);
+      for (let i = 0; i < this._numSearchCells; i++) pQueue.addForCell(i);
+      valid = this._enforceConstraints(frame0.gridState, pQueue);
     }
 
     if (this._debugLogger.logLevel >= 2) {
@@ -805,7 +807,12 @@ class InternalSolver {
     }
 
     counters.nodesSearched++;
-    this._resumePosition.recDepth = 1;
+    if (valid) {
+      this._resumePosition.recDepth = 1;
+    } else {
+      counters.progressRatio = 1;
+      this._resumePosition.recDepth = 0;
+    }
   }
 
   // Pure search loop — no initialisation, no state restoration.
@@ -1021,7 +1028,7 @@ class InternalSolver {
       seenCandidateSet.enabledInSolver = false;
     }
 
-    return seenCandidateSet.getCandidateCounts();
+    return seenCandidateSet.getCandidateCounts().slice();
   }
 
   validateLayout() {
@@ -1149,6 +1156,7 @@ class InternalSolver {
 
     let weightedSum = 0;
     let weightSum = 0;
+    let sampleWeight = 1;
     const progress = this._progress;
     let nodesAtLastSampleReport = this.counters.nodesSearched;
 
@@ -1177,8 +1185,14 @@ class InternalSolver {
         weightedSum /= 2;
         weightSum /= 2;
       }
-      weightedSum += sample.solutions;
-      weightSum++;
+      if (Number.isFinite(sample.solutions) &&
+        !Number.isFinite(weightedSum + sample.solutions * sampleWeight)) {
+        weightedSum /= 2;
+        weightSum /= 2;
+        sampleWeight /= 2;
+      }
+      weightedSum += sample.solutions * sampleWeight;
+      weightSum += sampleWeight;
       estimationState.solutions = weightedSum / weightSum;
       estimationState.samples++;
 

@@ -100,8 +100,6 @@ export class CollapsibleContainer {
 }
 
 export class ConstraintCategoryInput {
-  static IS_LAYOUT = false;
-
   constructor(collection) {
     this.collection = collection;
   }
@@ -158,8 +156,6 @@ export class ConstraintCategoryInput {
 }
 
 ConstraintCategoryInput.Shape = class Shape extends ConstraintCategoryInput {
-  static IS_LAYOUT = true;
-
   constructor(collection) {
     super(collection);
     this._geometry = null;
@@ -626,8 +622,6 @@ ConstraintCategoryInput.Global = class Global extends CheckboxCategoryInput {
 }
 
 ConstraintCategoryInput.LayoutCheckbox = class LayoutCheckbox extends CheckboxCategoryInput {
-  static IS_LAYOUT = true;
-
   constructor(collection) {
     super(collection, 'layout-constraint-checkboxes');
   }
@@ -1173,8 +1167,6 @@ ConstraintCategoryInput.GivenCandidates = class GivenCandidates extends Constrai
 }
 
 ConstraintCategoryInput.Region = class Region extends ConstraintCategoryInput {
-  static IS_LAYOUT = true;
-
   constructor(collection, inputManager, chipView) {
     super(collection);
     this._geometry = null;

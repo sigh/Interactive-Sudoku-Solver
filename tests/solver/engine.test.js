@@ -6,6 +6,7 @@ import { runTest, runTestCases, logSuiteComplete } from '../helpers/test_runner.
 ensureGlobalEnvironment();
 
 const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js');
+const { SudokuParser } = await import('../../js/sudoku_parser.js');
 const { SudokuConstraint } = await import('../../js/sudoku_constraint.js');
 const { CellGeometry } = await import('../../js/cell_geometry.js');
 const { SudokuSolver, HandlerSet } = await import('../../js/solver/engine.js');
@@ -1083,6 +1084,86 @@ await runTest('PropagationQueue does not mutate HandlerSet._allHandlers and filt
       assert.notEqual(pq._allHandlers[idx].constructor.name, 'JigsawPiece');
     }
   }
+});
+
+await runTest('failed handler initialization finishes cleanly without dispatching uninitialized handlers', () => {
+  const buildText = (text) => buildSolver(SudokuParser.parseString(text));
+
+  for (const [puzzle, invalidatedCells] of [
+    ['.Shape~4x4.Skyscraper~R1~5', [0, 1, 2, 3]],
+    ['.Shape~4x4.Lunchbox~9~R1C1~R1C2~R2C2', [0, 1, 5]],
+  ]) {
+    const solver = buildText(puzzle);
+    const initial = solver._internalSolver._initialGridState;
+    for (const c of invalidatedCells) {
+      assert.equal(initial[c], 0, `${puzzle} should retain invalidated cell ${c}`);
+    }
+
+    assert.equal(solver.countSolutions(), 0, `${puzzle} countSolutions`);
+    assert.equal(solver.state().done, true);
+    assert.equal(solver.state().counters.progressRatio, 1);
+    assert.equal(solver.nthStep(0, new Map()), null, `${puzzle} nthStep`);
+    assert.equal(
+      solver.solveAllPossibilities().reduce((a, b) => a + b, 0),
+      0,
+      `${puzzle} solveAllPossibilities`);
+    assert.equal(solver.estimatedCountSolutions(10, 1), 0, `${puzzle} estimatedCountSolutions`);
+    assert.equal(solver.state().estimate.exact, true);
+    assert.equal(solver.validateLayout(), null, `${puzzle} validateLayout`);
+  }
+
+  // Inside Or, a failing alternative eliminates only that branch.
+  const orSolver = buildText('.Shape~4x4.Or.Skyscraper~R1~5.Skyscraper~R1~2.End');
+  const viableOnly = buildText('.Shape~4x4.Skyscraper~R1~2');
+  assert.equal(orSolver.countSolutions(), viableOnly.countSolutions());
+});
+
+await runTest('solveAllPossibilities returns an isolated snapshot and validates thresholds', () => {
+  const solver = buildSolver(makeMultiSolutionConstraint());
+  const first = solver.solveAllPossibilities();
+  const snapshot = Array.from(first);
+
+  // Subsequent solves and caller mutations must not corrupt earlier/later results.
+  solver.countSolutions(1);
+  assert.deepEqual(Array.from(first), snapshot);
+
+  first.fill(99);
+  const second = solver.solveAllPossibilities();
+  assert.deepEqual(Array.from(second), snapshot);
+
+  // Reject invalid thresholds including 0 and non-integers; accept 255.
+  for (const bad of [0, -1, 1.5, NaN, 256]) {
+    assert.throws(
+      () => solver.solveAllPossibilities(bad),
+      /candidateSupportThreshold must be between 1 and 255/,
+      `threshold=${bad}`);
+  }
+  assert.deepEqual(Array.from(solver.solveAllPossibilities(255)).length, first.length);
+});
+
+await runTest('estimatedCountSolutions avoids numerator overflow on representable large counts', () => {
+  const buildText = (text) => buildSolver(SudokuParser.parseString(text));
+  const expected = 16 ** 255;
+  assert.equal(Number.isFinite(expected), true);
+
+  assert.equal(buildText('.Shape~17x15~16~Raw').estimatedCountSolutions(1), expected);
+  assert.equal(buildText('.Shape~17x15~16~Raw').estimatedCountSolutions(16), expected);
+  assert.equal(buildText('.Shape~17x15~16~Raw').estimatedCountSolutions(70), expected);
+});
+
+await runTest('immediate domain wipeout reports progressRatio 1 without inflating sampler progress', () => {
+  const buildText = (text) => buildSolver(SudokuParser.parseString(text));
+
+  const unsat = buildText('.Shape~4x4.Thermo~R1C1~R1C2~R1C1');
+  assert.equal(unsat.countSolutions(), 0);
+  assert.equal(unsat.state().done, true);
+  assert.equal(unsat.state().counters.progressRatio, 1);
+
+  // An incomplete sampling run must not count abandoned sampler branches as searched progress.
+  const open = buildText('.Shape~4x4');
+  open.estimatedCountSolutions(1, 0);
+  assert.equal(open.state().done, false);
+  assert.ok(open.state().counters.progressRatio < 1);
 });
 
 await runTest('nthStep restores enableStepLogs, clones branchCells, and includes var cells in diffPencilmarks', () => {

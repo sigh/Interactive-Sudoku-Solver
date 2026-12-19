@@ -229,7 +229,14 @@ export class GivenCandidates extends SudokuConstraintHandler {
 
   applyValues(grid, valueOffset) {
     for (const [cell, values] of this._valueMap) {
-      grid[cell] &= LookupTables.fromOffsetValuesArray(values, valueOffset);
+      let mask = 0;
+      for (const v of values) {
+        const internal = v - valueOffset;
+        if (Number.isInteger(internal) && internal >= 1 && internal <= GEOMETRY_MAX.numValues) {
+          mask |= LookupTables.fromValue(internal);
+        }
+      }
+      grid[cell] &= mask;
     }
   }
 
@@ -1568,6 +1575,11 @@ export class HiddenSkyscraper extends SudokuConstraintHandler {
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
+    if (this._firstHiddenValue < geometry.minValue() ||
+      this._firstHiddenValue > geometry.maxValue()) {
+      this._targetV = 0;
+      return false;
+    }
     this._targetV = LookupTables.fromOffsetValue(
       this._firstHiddenValue, geometry.valueOffset);
     // If the hidden value is first it will always be visible.
@@ -2547,6 +2559,9 @@ export class RequiredValues extends SudokuConstraintHandler {
     super(cells);
     this._values = values;
     this._strict = strict;
+    this._valueMask = 0;
+    this._singleValues = 0;
+    this._repeatedValues = [];
 
     this._valueCounts = new Map(values.map(v => [v, 0]));
     for (const v of values) {
@@ -2576,6 +2591,13 @@ export class RequiredValues extends SudokuConstraintHandler {
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     const offset = geometry.valueOffset;
+    const minValue = geometry.minValue();
+    const maxValue = geometry.maxValue();
+    for (const value of this._values) {
+      if (!Number.isInteger(value) || value < minValue || value > maxValue) {
+        return false;
+      }
+    }
     const cells = this.cells;
 
     this._valueMask = LookupTables.fromOffsetValuesArray(this._values, offset);
@@ -2978,12 +3000,17 @@ export class Indexing extends SudokuConstraintHandler {
     this._controlCell = controlCell;
     this._indexedCells = indexedCells;
     this._indexedValue = +indexedValue;
+    this._indexedMask = 0;
     if (!Number.isInteger(this._indexedValue)) {
       throw new InvalidConstraintError('Invalid Indexing value: ' + indexedValue);
     }
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
+    if (this._indexedValue < geometry.minValue() ||
+      this._indexedValue > geometry.maxValue()) {
+      return false;
+    }
     this._indexedMask = LookupTables.fromOffsetValue(
       this._indexedValue, geometry.valueOffset);
     // Clamp control cell to the line length so that N is always a valid index.

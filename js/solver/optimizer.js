@@ -579,7 +579,7 @@ export class SudokuConstraintOptimizer {
       this._findNonOverlappingSubset(unitSumHandlers, handlerSet);
 
     handlerSet.addNonEssential(
-      ...this._fillInSumGap(filteredSumHandlers, geometry));
+      ...this._fillInSumGap(filteredSumHandlers, geometry, effectiveValueInfo));
 
     handlerSet.addNonEssential(
       ...this._makeInnieOutieSumHandlers(
@@ -818,9 +818,13 @@ export class SudokuConstraintOptimizer {
     }
   }
 
-  _fillInSumGap(sumHandlers, geometry) {
-    // The grid total is only known when the rows are Sudoku houses.
+  _fillInSumGap(sumHandlers, geometry, effectiveValueInfo) {
+    // The grid total is only known when rows or columns are full houses.
     if (geometry.gridType !== CellGeometry.SUDOKU_GRID_TYPE) return [];
+    const valueCount = effectiveValueInfo.count;
+    if (valueCount !== geometry.numRows && valueCount !== geometry.numCols) {
+      return [];
+    }
     // Fill in a gap if one remains.
     // Exclude handlers with cells outside the grid.
     const gridHandlers = sumHandlers.filter(
@@ -829,11 +833,11 @@ export class SudokuConstraintOptimizer {
 
     const numNonSumCells = geometry.numGridCells - gridHandlers.reduce(
       (n, h) => n + h.cells.length, 0);
-    if (numNonSumCells === 0 || numNonSumCells >= geometry.numValues) return [];
+    if (numNonSumCells === 0 || numNonSumCells >= valueCount) return [];
 
     const sumHandlersSum = gridHandlers.map(h => h.sum()).reduce((a, b) => a + b);
-    const numRegions = geometry.numGridCells / geometry.numValues;
-    const remainingSum = numRegions * maxSumForShape(geometry) - sumHandlersSum;
+    const numRegions = geometry.numGridCells / valueCount;
+    const remainingSum = numRegions * effectiveValueInfo.sum - sumHandlersSum;
 
     const remainingCells = new Set(allCells(geometry));
     gridHandlers.forEach(h => h.cells.forEach(c => remainingCells.delete(c)));
@@ -912,11 +916,14 @@ export class SudokuConstraintOptimizer {
           {
             const sum = h.sum();
             const coeff = h.coefficients()[0];
-            if (sum % coeff) {
+            const value = sum / coeff;
+            const internalValue = value - geometry.valueOffset;
+            if (!Number.isInteger(internalValue) ||
+              internalValue < 1 || internalValue > geometry.numValues) {
               newHandler = new HandlerModule.False(h.cells);
             } else {
               newHandler = new HandlerModule.GivenCandidates(
-                new Map([[h.cells[0], sum / coeff]]));
+                new Map([[h.cells[0], value]]));
             }
           }
           break;
@@ -1342,11 +1349,17 @@ export class SudokuConstraintOptimizer {
   _makeJigsawLawOfLeftoverHandlers(
     jigsawPieces, boxRegions, geometry, effectiveValueCount) {
     const newHandlers = [];
-    const pieces = jigsawPieces.map(p => p.cells);
+    // Only full-house pieces have a known digit multiset.
+    const pieces = jigsawPieces
+      .map(p => p.cells)
+      .filter(p => p.length === effectiveValueCount);
+    if (pieces.length === 0) return newHandlers;
 
     const handleOverlap = (superRegion, piecesRegion, usedPieces) => {
-      // We can only match when regions are the same size.
+      // We can only match when regions are the same size and the used
+      // pieces are disjoint (no cells collapsed into the bitset union).
       if (superRegion.count() !== piecesRegion.count()) return;
+      if (usedPieces.length * effectiveValueCount !== piecesRegion.count()) return;
 
       const diffA = superRegion.clone();
       diffA.subtract(piecesRegion);

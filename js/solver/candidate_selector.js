@@ -56,7 +56,8 @@ export class SeenCandidateSet {
   }
 
   resetWithThreshold(candidateSupportThreshold) {
-    if (candidateSupportThreshold < 1 || candidateSupportThreshold > 255) {
+    if (!Number.isInteger(candidateSupportThreshold) ||
+      candidateSupportThreshold < 1 || candidateSupportThreshold > 255) {
       throw new Error(
         `candidateSupportThreshold must be between 1 and 255, got ${candidateSupportThreshold}`);
     }

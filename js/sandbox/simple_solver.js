@@ -28,16 +28,22 @@ export class SimpleSolver {
     this._state = null;
   }
 
+  _normalizeConstraints(constraints) {
+    if (typeof constraints === 'string') {
+      return SudokuParser.parseText(constraints);
+    }
+    if (Array.isArray(constraints)) {
+      return new SudokuConstraint.Container(constraints);
+    }
+    return constraints;
+  }
+
   /**
    * Build solver from constraints and capture state after running.
    * @private
    */
   _build(constraints) {
-    if (typeof constraints === 'string') {
-      constraints = SudokuParser.parseText(constraints);
-    } else if (Array.isArray(constraints)) {
-      constraints = new SudokuConstraint.Container(constraints);
-    }
+    constraints = this._normalizeConstraints(constraints);
 
     const timer = new Timer();
     let solver;
@@ -150,7 +156,11 @@ export class SimpleSolver {
    * @returns {Solution|null} A sample solution if valid, null if invalid
    */
   validateLayout(constraints) {
-    const { solver, geometry, captureState } = this._build(constraints);
+    const layoutConstraints = [];
+    this._normalizeConstraints(constraints).forEachTopLevel(c => {
+      if (c.isLayout()) layoutConstraints.push(c);
+    });
+    const { solver, geometry, captureState } = this._build(layoutConstraints);
     const values = solver.validateLayout();
     captureState();
     return values ? new Solution(values, geometry) : null;

@@ -256,6 +256,12 @@ await runTest('validateLayout() returns solution for valid jigsaw', async () => 
   assert.ok(solution instanceof Solution);
 });
 
+await runTest('validateLayout() ignores non-layout constraints such as givens', async () => {
+  const solver = new SimpleSolver();
+  const solution = await solver.validateLayout('.Shape~4x4.~R1C1_2');
+  assert.ok(solution instanceof Solution);
+});
+
 // ============================================================================
 // SimpleSolver.latestStats tests
 // ============================================================================

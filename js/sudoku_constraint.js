@@ -159,8 +159,14 @@ export class SudokuConstraintBase {
       ? CellGeometry.fromShapeSpec(shapeSpec) : CellGeometry.newDefault();
   }
 
+  static LAYOUT_CATEGORIES = new Set(['Shape', 'LayoutCheckbox', 'Region']);
+
   static displayName() {
     return this.name.replace(/([a-z])([A-Z])/g, '$1 $2');
+  }
+
+  isLayout() {
+    return SudokuConstraintBase.LAYOUT_CATEGORIES.has(this.constructor.CATEGORY);
   }
 
   chipLabel() {

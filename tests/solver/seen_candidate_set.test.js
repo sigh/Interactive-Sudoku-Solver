@@ -131,6 +131,8 @@ await runTest('SeenCandidateSet resetWithThreshold throws for invalid value', ()
 
   assert.throws(() => seenCandidateSet.resetWithThreshold(0), /candidateSupportThreshold must be between 1 and 255/);
   assert.throws(() => seenCandidateSet.resetWithThreshold(-1), /candidateSupportThreshold must be between 1 and 255/);
+  assert.throws(() => seenCandidateSet.resetWithThreshold(1.5), /candidateSupportThreshold must be between 1 and 255/);
+  assert.throws(() => seenCandidateSet.resetWithThreshold(NaN), /candidateSupportThreshold must be between 1 and 255/);
   assert.throws(() => seenCandidateSet.resetWithThreshold(256), /candidateSupportThreshold must be between 1 and 255/);
 });
 

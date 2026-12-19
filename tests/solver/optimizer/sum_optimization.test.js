@@ -193,6 +193,11 @@ await runTest('_replaceSizeSpecificSumHandlers: 2-cell with outside-grid cell co
 // _fillInSumGap tests
 // =============================================================================
 
+const fullValueInfo = (geometry) => ({
+  count: geometry.numValues,
+  sum: shapeMaxSum(geometry) + geometry.valueOffset * geometry.numValues,
+});
+
 await runTest('_fillInSumGap: returns empty when all cells covered', () => {
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
   const geometry = CellGeometry.fromGridSize(9);
@@ -200,7 +205,7 @@ await runTest('_fillInSumGap: returns empty when all cells covered', () => {
   // All 81 cells covered by sum handlers.
   const sumHandlers = [];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
   assert.deepEqual(result, []);
 });
 
@@ -211,7 +216,7 @@ await runTest('_fillInSumGap: returns empty when gap too large', () => {
   // Only 72 cells covered, gap is 9 cells (>= numValues).
   const sumHandlers = [];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
   assert.deepEqual(result, []);
 });
 
@@ -228,7 +233,7 @@ await runTest('_fillInSumGap: creates handler for small gap in 9x9', () => {
   const sumHandler = new SumHandlerModule.Sum(coveredCells, coveredSum);
   const sumHandlers = [sumHandler];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   assert.equal(result.length, 1);
   assert.ok(result[0] instanceof SumHandlerModule.Sum);
@@ -252,7 +257,7 @@ await runTest('_fillInSumGap: correct sum for 4x6 rectangular grid', () => {
   const sumHandler = new SumHandlerModule.Sum(coveredCells, coveredSum);
   const sumHandlers = [sumHandler];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   assert.equal(result.length, 1);
   assert.equal(result[0].sum(), 11);
@@ -275,7 +280,7 @@ await runTest('_fillInSumGap: correct sum for 6x4 rectangular grid', () => {
   const sumHandler = new SumHandlerModule.Sum(coveredCells, coveredSum);
   const sumHandlers = [sumHandler];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   assert.equal(result.length, 1);
   assert.equal(result[0].sum(), 14);
@@ -298,7 +303,7 @@ await runTest('_fillInSumGap: correct sum for 6x8 rectangular grid', () => {
   const sumHandler = new SumHandlerModule.Sum(coveredCells, coveredSum);
   const sumHandlers = [sumHandler];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   assert.equal(result.length, 1);
   assert.equal(result[0].sum(), 15);
@@ -326,7 +331,7 @@ await runTest('_fillInSumGap: multiple sum handlers combine correctly', () => {
     new SumHandlerModule.Sum(cells3, sum3),
   ];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   assert.equal(result.length, 1);
   assert.equal(result[0].cells.length, 5);
@@ -345,7 +350,7 @@ await runTest('_fillInSumGap: handles single cell gap', () => {
   const sumHandler = new SumHandlerModule.Sum(coveredCells, coveredSum);
   const sumHandlers = [sumHandler];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   assert.equal(result.length, 1);
   assert.equal(result[0].cells.length, 1);
@@ -366,7 +371,7 @@ await runTest('_fillInSumGap: handles gap of numValues-1 cells', () => {
   const sumHandler = new SumHandlerModule.Sum(coveredCells, coveredSum);
   const sumHandlers = [sumHandler];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   assert.equal(result.length, 1);
   assert.equal(result[0].cells.length, 8);
@@ -383,7 +388,7 @@ await runTest('_fillInSumGap: adds handler to sumHandlers array', () => {
   const sumHandlers = [sumHandler];
 
   const initialLength = sumHandlers.length;
-  optimizer._fillInSumGap(sumHandlers, geometry);
+  optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   // The new handler should be pushed to sumHandlers.
   assert.equal(sumHandlers.length, initialLength + 1);
@@ -404,7 +409,7 @@ await runTest('_fillInSumGap: ignores handlers with cells outside grid', () => {
 
   const sumHandlers = [gridHandler, outsideHandler];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   // Should produce a handler for the 3 remaining grid cells.
   assert.equal(result.length, 1);
@@ -428,7 +433,7 @@ await runTest('_fillInSumGap: returns empty when only outside-grid handlers', ()
     [numGridCells, numGridCells + 1], 5);
   const sumHandlers = [outsideHandler];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
   assert.deepEqual(result, []);
 });
 
@@ -439,7 +444,7 @@ await runTest('_fillInSumGap: returns empty for only Var sums on a widened tiny 
   const varHandler = new SumHandlerModule.Sum([varCell], 0);
   const sumHandlers = [varHandler];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   assert.deepEqual(result, []);
   assert.deepEqual(sumHandlers, [varHandler]);
@@ -472,7 +477,7 @@ await runTest('_fillInSumGap: mixed inside/outside handler is excluded', () => {
 
   const sumHandlers = [gridHandler, mixedHandler];
 
-  const result = optimizer._fillInSumGap(sumHandlers, geometry);
+  const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
 
   // Gap is 3 cells (16 - 13), which is < numValues(4), so a handler is created.
   assert.equal(result.length, 1);
@@ -899,6 +904,86 @@ await runTest('_addSumComplementCells: no match when sum not contained', () => {
   optimizer._addSumComplementCells(handlerSet);
 
   assert.equal(sumHandler._complementCells, null);
+});
+
+await runTest('_fillInSumGap: skips grids without a full-house axis and uses effectiveValueInfo', async () => {
+  const { SudokuParser } = await import('../../../js/sudoku_parser.js' + self.VERSION_PARAM);
+  const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
+  const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
+
+  // 2x2 grid with 3 values: neither axis has length 3, so grid total is not fixed.
+  {
+    const geometry = CellGeometry.fromGridSize(2, 2, 3);
+    const sumHandlers = [new SumHandlerModule.Sum([0, 1, 2], 4)];
+    assert.deepEqual(optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry)), []);
+    assert.equal(sumHandlers.length, 1);
+  }
+
+  // 2x3 grid with 3 values (and 0-based offset): rows are full houses (numCols === 3).
+  {
+    const geometry = CellGeometry.fromGridSize(2, 3, 3, -1);
+    const sumHandlers = [new SumHandlerModule.Sum([0, 1, 2, 3, 4], 5)];
+    const added = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
+    assert.equal(added.length, 1);
+    assert.deepEqual([...added[0].cells], [5]);
+    // Two rows of {0,1,2} sum to 6, leaving 6 - 5 = 1.
+    assert.equal(added[0].sum(), 1);
+  }
+
+  // 3x3 grid with 4 values restricted by effectiveValueInfo to 3 digits {1,2,3}:
+  // rows/cols become full houses with total 3 * 6 = 18.
+  {
+    const geometry = CellGeometry.fromGridSize(3, 3, 4);
+    const sumHandlers = [new SumHandlerModule.Sum([0, 1, 2, 3, 4, 5, 6], 15)];
+    const added = optimizer._fillInSumGap(sumHandlers, geometry, { count: 3, sum: 6, mask: 0b0111 });
+    assert.equal(added.length, 1);
+    assert.deepEqual([...added[0].cells], [7, 8]);
+    assert.equal(added[0].sum(), 3);
+  }
+
+  // End-to-end regressions from C02.
+  const build = (text) => SudokuBuilder.build(SudokuParser.parseText(text));
+  assert.equal(build('.Shape~2x2~3.NoBoxes.Sum~4~R1C1~R1C2~R2C1').countSolutions(), 2);
+  assert.equal(build('.Shape~2x2~0-2.NoBoxes.Sum~1~R1C1~R1C2~R2C1').countSolutions(), 2);
+  assert.equal(build('.Shape~3x3~4.NoBoxes.Sum~14~R1C3~R2C2~R2C3~R1C2~R3C2~R3C1').countSolutions(), 160);
+});
+
+await runTest('_replaceSizeSpecificSumHandlers: rejects out-of-range 1-cell sums without shift aliasing', () => {
+  const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
+
+  const checkSingleCellSum = (geometry, sum, coeff, expectFalse) => {
+    const handler = new SumHandlerModule.Sum([0], sum, [coeff]);
+    const handlerSet = new HandlerSet([handler], geometry.numGridCells);
+    const cellExclusions = createCellExclusions(geometry);
+    optimizer._replaceSizeSpecificSumHandlers(handlerSet, cellExclusions, geometry);
+
+    const expectedType = expectFalse ? HandlerModule.False : HandlerModule.GivenCandidates;
+    assert.equal(
+      handlerSet.getAllofType(expectedType).length,
+      1,
+      `sum=${sum} coeff=${coeff} offset=${geometry.valueOffset}`,
+    );
+  };
+
+  const g1to4 = CellGeometry.fromGridSize(4);
+  checkSingleCellSum(g1to4, 1, 1, false);
+  checkSingleCellSum(g1to4, 4, 1, false);
+  checkSingleCellSum(g1to4, 0, 1, true);
+  checkSingleCellSum(g1to4, -31, 1, true);
+  checkSingleCellSum(g1to4, 5, 1, true);
+  checkSingleCellSum(g1to4, 32, 1, true);
+  checkSingleCellSum(g1to4, 33, 1, true);
+  checkSingleCellSum(g1to4, 65, 1, true);
+  checkSingleCellSum(g1to4, 3, 2, true);
+  checkSingleCellSum(g1to4, 66, 2, true);
+
+  const g0to3 = CellGeometry.fromGridSize(4, 4, 4, -1);
+  checkSingleCellSum(g0to3, 0, 1, false);
+  checkSingleCellSum(g0to3, 3, 1, false);
+  checkSingleCellSum(g0to3, -1, 1, true);
+  checkSingleCellSum(g0to3, 4, 1, true);
+  checkSingleCellSum(g0to3, 32, 1, true);
+  checkSingleCellSum(g0to3, -32, 1, true);
 });
 
 logSuiteComplete('optimizer/sum_optimization');

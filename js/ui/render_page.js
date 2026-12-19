@@ -657,8 +657,7 @@ export class ConstraintManager {
   }
 
   getLayoutConstraints() {
-    return this._getConstraints(
-      c => ConstraintCategoryInput[c.constructor.CATEGORY].IS_LAYOUT);
+    return this._getConstraints(c => c.isLayout());
   }
 
   getConstraints() {

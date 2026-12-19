@@ -197,4 +197,28 @@ await runTest('handler constructor validation rejects NaN/out-of-range inputs an
   assert.equal(rellik._wordCount, 0);
 });
 
+await runTest('out-of-range required digits do not alias valid mask bits', () => {
+  const build = (text) => SudokuBuilder.build(SudokuParser.parseString(text));
+
+  const impossible = [
+    '.Shape~4x4.Sum~33~R1C1',
+    '.Shape~4x4.Sum~65~R1C1',
+    '.Shape~4x4.Sum~-31~R1C1',
+    '.Shape~4x4~0-3.Sum~32~R1C1',
+    '.Shape~4x4.NumberedRoom~R1~33',
+    '.Shape~4x4.NumberedRoom~R1~0',
+    '.Shape~4x4~0-3.NumberedRoom~R1~32',
+    '.Shape~4x4.ContainAtLeast~33~R1C1~R1C2',
+    '.Shape~4x4.ContainAtLeast~2_33~R1C1~R1C2',
+    '.Shape~4x4.ContainExact~33~R1C1~R1C2',
+    '.Shape~4x4~0-3.ContainAtLeast~32~R1C1~R1C2',
+    '.Shape~4x4.HiddenSkyscraper~R1~33',
+    '.Shape~4x4.HiddenSkyscraper~R1~0',
+    '.Shape~4x4~0-3.HiddenSkyscraper~R1~32',
+  ];
+  for (const puzzle of impossible) {
+    assert.equal(build(puzzle).countSolutions(), 0, puzzle);
+  }
+});
+
 logSuiteComplete('Handler structural contracts');

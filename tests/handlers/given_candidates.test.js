@@ -117,4 +117,26 @@ await runTest('initialize releases only the handler reference to caller-owned va
   assert.equal(context.grid[0], valueMask(2, 3));
 });
 
+await runTest('applyValues ignores out-of-range and non-integer alternatives without aliasing', () => {
+  const context = new GridTestContext({ gridSize: 4 });
+  const handler = new GivenCandidates(new Map([
+    [0, [2, 33, -31, 0, 1.5, NaN]],
+    [1, [33, 65, -31]],
+  ]));
+
+  handler.applyValues(context.grid, context.geometry.valueOffset);
+  assert.equal(context.grid[0], valueMask(2));
+  assert.equal(context.grid[1], 0);
+
+  // Offset -1 (0-based alphabet 0..3): 32 and -32 must not alias bit 0 (digit 0).
+  const offsetGeometry = CellGeometry.fromShapeSpec('4x4~0-3');
+  const offsetGrid = new Array(offsetGeometry.numGridCells).fill(0b1111);
+  new GivenCandidates(new Map([
+    [0, [1, 32, -32, -1]],
+    [1, [32]],
+  ])).applyValues(offsetGrid, offsetGeometry.valueOffset);
+  assert.equal(offsetGrid[0], 1 << 1);
+  assert.equal(offsetGrid[1], 0);
+});
+
 logSuiteComplete('given_candidates.test.js');

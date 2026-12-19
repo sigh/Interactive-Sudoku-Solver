@@ -342,4 +342,39 @@ await runTest('_makeJigsawLawOfLeftoverHandlers: skips restricted path when effe
   assert.ok(Array.isArray(result));
 });
 
+await runTest('_makeJigsawLawOfLeftoverHandlers: skips overlapping and partial pieces', async () => {
+  const { SudokuParser } = await import('../../../js/sudoku_parser.js' + self.VERSION_PARAM);
+  const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
+  const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
+  const geometry = CellGeometry.fromGridSize(4, 4, 4);
+
+  // Three overlapping 4-cell pieces covering 8 distinct cells (same union size
+  // as rows 0..1, but 12 cell occurrences). Must not deduce Law of Leftovers.
+  const overlappingPieces = [
+    new HandlerModule.JigsawPiece(new Uint8Array([0, 1, 2, 3])),
+    new HandlerModule.JigsawPiece(new Uint8Array([0, 1, 2, 4])),
+    new HandlerModule.JigsawPiece(new Uint8Array([1, 5, 6, 9])),
+  ];
+  assert.deepEqual(
+    optimizer._makeJigsawLawOfLeftoverHandlers(overlappingPieces, [], geometry, 4),
+    [],
+  );
+
+  // A partial (non-full-house) piece must be ignored instead of contributing to
+  // leftover deductions, while valid disjoint pieces still work.
+  const partialPlusDisjoint = [
+    new HandlerModule.JigsawPiece(new Uint8Array([0, 1, 4, 8])),
+    new HandlerModule.JigsawPiece(new Uint8Array([2, 3, 6, 7])),
+    new HandlerModule.JigsawPiece(new Uint8Array([5, 9])),
+  ];
+  const validHandlers = optimizer._makeJigsawLawOfLeftoverHandlers(
+    partialPlusDisjoint, [], geometry, 4);
+  assert.ok(validHandlers.length > 0, 'disjoint full pieces still produce leftovers');
+
+  // End-to-end regression: overlapping jigsaw puzzle has 24 solutions.
+  const solver = SudokuBuilder.build(SudokuParser.parseText(
+    '.Shape~4x4.NoBoxes.Jigsaw~0000____________.Jigsaw~000_0___________.Jigsaw~_0___00__0______'));
+  assert.equal(solver.countSolutions(), 24);
+});
+
 logSuiteComplete('optimizer/jigsaw');
