@@ -30,7 +30,7 @@ export class CellArgs {
       if (!SudokuConstraint[type].LOOPS_ALLOWED) {
         throw new Error('Loops are not allowed for ' + type);
       }
-      args.pop();
+      args = args.slice(0, -1);
       this._isLoop = true;
     }
 

@@ -1693,4 +1693,21 @@ await runTest('LookAndSay rejects malformed clues at construction', () => {
   assert.throws(() => new SudokuConstraint.LookAndSay('2x', 'R1C1', 'R1C2'));
 });
 
+await runTest('CellArgs does not mutate looped cell arrays when rebuilding a parsed loop', async () => {
+  const { CellArgs } = await import('../../js/sudoku_constraint.js');
+  const { SudokuParser } = await import('../../js/sudoku_parser.js');
+  const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js');
+
+  const frozen = Object.freeze(['R1C1', 'R1C2', 'R2C1', 'R2C2', 'LOOP']);
+  const cellArgs = new CellArgs(frozen, 'SumLine');
+  assert.equal(cellArgs.isLoop(), true);
+  assert.deepEqual(cellArgs.cells(), ['R1C1', 'R1C2', 'R2C1', 'R2C2']);
+
+  const parsed = SudokuParser.parseText('.Shape~2x2~2~Raw.SumLine~3~R1C1~R1C2~R2C1~R2C2~LOOP');
+  const serializedBefore = parsed.toString();
+  assert.equal(SudokuBuilder.build(parsed).countSolutions(), 6);
+  assert.equal(parsed.toString(), serializedBefore);
+  assert.equal(SudokuBuilder.build(parsed).countSolutions(), 6);
+});
+
 logSuiteComplete('LookAndSay');
