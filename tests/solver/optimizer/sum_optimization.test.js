@@ -1053,4 +1053,141 @@ await runTest('_makeCombinedSumHandlers: prefilters short sums and preserves eli
   assert.equal(mergedWithShort[0].sum(), merged[0].sum());
 });
 
+await runTest('complete-cancellation checks emit False on mismatched totals', async () => {
+  const { SudokuParser } = await import('../../../js/sudoku_parser.js' + self.VERSION_PARAM);
+  const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
+
+  const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
+  const g4 = CellGeometry.fromGridSize(4);
+  const fullValueInfo = (g) => {
+    let sum = 0;
+    for (let v = 1; v <= g.numValues; v++) sum += v + g.valueOffset;
+    return { count: g.numValues, sum, mask: (1 << g.numValues) - 1 };
+  };
+
+  // 1. _fillInSumGap: full disjoint cover with matching vs mismatched grid total.
+  {
+    const matching = [
+      new SumHandlerModule.Sum([0, 1, 2, 3, 4, 5, 6, 7], 20),
+      new SumHandlerModule.Sum([8, 9, 10, 11, 12, 13, 14, 15], 20),
+    ];
+    assert.deepEqual(optimizer._fillInSumGap(matching, g4, fullValueInfo(g4)), []);
+
+    const mismatched = [
+      new SumHandlerModule.Sum([0, 1, 2, 3, 4, 5, 6, 7], 21),
+      new SumHandlerModule.Sum([8, 9, 10, 11, 12, 13, 14, 15], 20),
+    ];
+    const added = optimizer._fillInSumGap(mismatched, g4, fullValueInfo(g4));
+    assert.equal(added.length, 1);
+    assert.ok(added[0] instanceof HandlerModule.False);
+
+    // 0-based 4x4 grid has house sum 0+1+2+3 = 6, grid total = 24.
+    const g4Zero = CellGeometry.fromGridSize(4, 4, 4, -1);
+    const zeroMatch = [
+      new SumHandlerModule.Sum([0, 1, 2, 3, 4, 5, 6, 7], 12),
+      new SumHandlerModule.Sum([8, 9, 10, 11, 12, 13, 14, 15], 12),
+    ];
+    assert.deepEqual(optimizer._fillInSumGap(zeroMatch, g4Zero, fullValueInfo(g4Zero)), []);
+
+    const zeroMismatch = [
+      new SumHandlerModule.Sum([0, 1, 2, 3, 4, 5, 6, 7], 13),
+      new SumHandlerModule.Sum([8, 9, 10, 11, 12, 13, 14, 15], 12),
+    ];
+    const zeroAdded = optimizer._fillInSumGap(zeroMismatch, g4Zero, fullValueInfo(g4Zero));
+    assert.equal(zeroAdded.length, 1);
+    assert.ok(zeroAdded[0] instanceof HandlerModule.False);
+  }
+
+  // 2. _addSumIntersectionHandler: region exactly cancelled by sums.
+  {
+    const cellExclusions = createExclusions(g4.numGridCells);
+    const row0 = [0, 1, 2, 3];
+    const houseHandler = new HandlerModule.PerfectAllDifferent(row0, shapeAllValuesMask(g4));
+    const houseRegion = fixedSumRegion(houseHandler, 10);
+
+    const matching = [
+      new SumHandlerModule.Sum([0, 1], 4),
+      new SumHandlerModule.Sum([2, 3], 6),
+    ];
+    assert.equal(
+      optimizer._addSumIntersectionHandler(houseRegion, matching, [], [], cellExclusions, g4),
+      null,
+    );
+
+    const mismatched = [
+      new SumHandlerModule.Sum([0, 1], 5),
+      new SumHandlerModule.Sum([2, 3], 6),
+    ];
+    const result = optimizer._addSumIntersectionHandler(
+      houseRegion, mismatched, [], [], cellExclusions, g4);
+    assert.ok(result instanceof HandlerModule.False);
+    assert.deepEqual([...result.cells], row0);
+  }
+
+  // 3. _makeInnieOutieSumHandlers: prefix of houses exactly covered by cages.
+  {
+    const boxRegions = CellGeometry.boxRegions(g4);
+    // Two 4-cell cages crossing rows 0-1 cover rows 0-1 (total 20) with no single
+    // row covered individually; mismatching total 21 must emit False.
+    const matching = [
+      new SumHandlerModule.Sum([0, 1, 4, 5], 10),
+      new SumHandlerModule.Sum([2, 3, 6, 7], 10),
+    ];
+    assert.equal(
+      optimizer._makeInnieOutieSumHandlers(matching, boxRegions, g4)
+        .filter(h => h instanceof HandlerModule.False).length,
+      0,
+    );
+
+    const mismatched = [
+      new SumHandlerModule.Sum([0, 1, 4, 5], 11),
+      new SumHandlerModule.Sum([2, 3, 6, 7], 10),
+    ];
+    const falseHandlers = optimizer._makeInnieOutieSumHandlers(mismatched, boxRegions, g4)
+      .filter(h => h instanceof HandlerModule.False);
+    assert.ok(falseHandlers.length >= 1);
+    assert.deepEqual([...falseHandlers[0].cells], [0, 1, 2, 3, 4, 5, 6, 7]);
+  }
+
+  // 4. End-to-end: unbalanced grid total and balanced local-prefix mismatch
+  // both fail during setup with 0 guesses, while valid/non-house controls pass.
+  const solveStats = (text) => {
+    const solver = SudokuBuilder.build(SudokuParser.parseText(text));
+    const count = solver.countSolutions(1);
+    return { count, guesses: solver._internalSolver.counters.guesses };
+  };
+
+  // Unbalanced full partition (total 41 instead of 40) on 4x4.
+  assert.deepEqual(
+    solveStats('.Shape~4x4'
+      + '.Cage~5~R1C1~R1C2.Cage~6~R1C3~R1C4'
+      + '.Cage~5~R2C1~R2C2.Cage~5~R2C3~R2C4'
+      + '.Cage~5~R3C1~R3C2.Cage~5~R3C3~R3C4'
+      + '.Cage~5~R4C1~R4C2.Cage~5~R4C3~R4C4'),
+    { count: 0, guesses: 0 },
+  );
+
+  // Balanced grid total (40) but rows 1-2 cages sum to 21 and rows 3-4 to 19
+  // (using 2x2 cages so no single row is covered alone).
+  assert.deepEqual(
+    solveStats('.Shape~4x4.NoBoxes'
+      + '.Cage~11~R1C1~R1C2~R2C1~R2C2.Cage~10~R1C3~R1C4~R2C3~R2C4'
+      + '.Cage~9~R3C1~R3C2~R4C1~R4C2.Cage~10~R3C3~R3C4~R4C3~R4C4'),
+    { count: 0, guesses: 0 },
+  );
+
+  // Positive controls: raw grid (no house totals), zero-target cage (distinct
+  // only), and 0-based valid full partition.
+  assert.ok(
+    solveStats('.Shape~4x4~4~Raw.Cage~3~R1C1~R1C2.Cage~3~R1C3~R1C4').count > 0);
+  assert.ok(
+    solveStats('.Shape~4x4.Cage~0~R1C1~R1C2.Cage~5~R1C3~R1C4').count > 0);
+  assert.ok(
+    solveStats('.Shape~4x4~0-3'
+      + '.Cage~3~R1C1~R1C2.Cage~3~R1C3~R1C4'
+      + '.Cage~3~R2C1~R2C2.Cage~3~R2C3~R2C4'
+      + '.Cage~3~R3C1~R3C2.Cage~3~R3C3~R3C4'
+      + '.Cage~3~R4C1~R4C2.Cage~3~R4C3~R4C4').count > 0);
+});
+
 logSuiteComplete('optimizer/sum_optimization');

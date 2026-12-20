@@ -839,24 +839,28 @@ export class SudokuConstraintOptimizer {
 
     const numNonSumCells = geometry.numGridCells - gridHandlers.reduce(
       (n, h) => n + h.cells.length, 0);
-    if (numNonSumCells === 0 || numNonSumCells >= valueCount) return [];
+    if (numNonSumCells >= valueCount) return [];
 
     const sumHandlersSum = gridHandlers.map(h => h.sum()).reduce((a, b) => a + b);
     const numRegions = geometry.numGridCells / valueCount;
     const remainingSum = numRegions * effectiveValueInfo.sum - sumHandlersSum;
 
-    const remainingCells = new Set(allCells(geometry));
-    gridHandlers.forEach(h => h.cells.forEach(c => remainingCells.delete(c)));
-    const newHandler = new SumHandlerModule.Sum(
-      [...remainingCells], remainingSum);
-
-    sumHandlers.push(newHandler);
-
-    if (this._debugLogger) {
-      this._logAddHandler('_fillInSumGap', newHandler, {
-        args: { sum: remainingSum },
-      });
+    // Complete disjoint coverage reduces to 0 = remainingSum.
+    let newHandler;
+    if (numNonSumCells === 0) {
+      if (remainingSum === 0) return [];
+      newHandler = new HandlerModule.False();
+    } else {
+      const remainingCells = new Set(allCells(geometry));
+      gridHandlers.forEach(h => h.cells.forEach(c => remainingCells.delete(c)));
+      newHandler = new SumHandlerModule.Sum(
+        [...remainingCells], remainingSum);
+      sumHandlers.push(newHandler);
     }
+
+    this._logAddHandler('_fillInSumGap', newHandler, {
+      args: { sum: remainingSum },
+    });
 
     return [newHandler];
   }
@@ -1051,7 +1055,14 @@ export class SudokuConstraintOptimizer {
       if (candidateCount === 0) break;
     }
 
-    if (candidateCount === 0) return null;
+    if (candidateCount === 0) {
+      if (totalSum === 0) return null;
+      const handler = new HandlerModule.False(baseRegion.cells);
+      this._logAddHandler('_addSumIntersectionHandler', handler, {
+        args: { totalSum },
+      });
+      return handler;
+    }
 
     // Use mutual-exclusion structure to estimate how restrictive this inferred
     // sum will be. Prefer sums that imply a narrow range relative to dof.
@@ -1411,8 +1422,6 @@ export class SudokuConstraintOptimizer {
       let sizeA = diffA.count();
       let sizeB = diffB.count();
 
-      // No diff, no new constraints to add.
-      if (sizeA === 0 && sizeB === 0) return;
       // Don't use this if the diff is too large.
       if (sizeA + sizeB > effectiveValueCount) return;
 
@@ -1420,12 +1429,12 @@ export class SudokuConstraintOptimizer {
       // We can only do sum constraints when the diff is 0.
       if (sizeA > 2 && sizeB > 2) return;
 
-      if (cellsInSum.hasAll(diffA) && cellsInSum.hasAll(diffB)) {
+      if (sizeA + sizeB > this._MAX_SUM_SIZE &&
+          cellsInSum.hasAll(diffA) && cellsInSum.hasAll(diffB)) {
         // If all cells in the diff overlap with a piece, then limit the size of
-        // the sum.
-        if (sizeA + sizeB > this._MAX_SUM_SIZE) return;
-        // Otherwise we are adding a sum constraint to a cell which doesn't
-        // currently have one, so we'll take all the help we can get!
+        // the sum. Otherwise we are adding a sum constraint to a cell which
+        // doesn't currently have one, so we'll take all the help we can get!
+        return;
       }
 
       let sumDelta = -superRegion.count() * effectiveValueSum / effectiveValueCount;
@@ -1440,13 +1449,17 @@ export class SudokuConstraintOptimizer {
 
       let newHandler;
       let args;
-      const sortedDiffB = diffB.toSortedArray();
-      if (sizeA === 0) {
-        newHandler = new SumHandlerModule.Sum(sortedDiffB, sumDelta);
+      if (sizeB === 0) {
+        // Exact cell cover must also match totals.
+        if (sumDelta === 0) return;
+        newHandler = new HandlerModule.False(superRegion.toSortedArray());
+        args = { sum: sumDelta };
+      } else if (sizeA === 0) {
+        newHandler = new SumHandlerModule.Sum(diffB.toSortedArray(), sumDelta);
         args = { sum: sumDelta };
       } else {
         const sortedDiffA = diffA.toSortedArray();
-        const newHandlerCells = [...sortedDiffB, ...sortedDiffA];
+        const newHandlerCells = [...diffB.toSortedArray(), ...sortedDiffA];
         const coeffs = newHandlerCells.map((_, i) => i < sizeB ? 1 : -1);
         newHandler = new SumHandlerModule.Sum(
           newHandlerCells, sumDelta, coeffs);
