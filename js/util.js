@@ -722,6 +722,14 @@ export class BitSet {
     return true;
   }
 
+  firstBit() {
+    for (let i = 0; i < this.words.length; i++) {
+      const word = this.words[i];
+      if (word) return BitSet.bitIndex(i, word & -word);
+    }
+    return -1;
+  }
+
   forEachBit(callback) {
     for (let wordIndex = 0; wordIndex < this.words.length; wordIndex++) {
       let word = this.words[wordIndex];
@@ -779,6 +787,12 @@ export class BitSet {
   union(other) {
     for (let i = 0; i < this.words.length; i++) {
       this.words[i] |= other.words[i];
+    }
+  }
+
+  xor(other) {
+    for (let i = 0; i < this.words.length; i++) {
+      this.words[i] ^= other.words[i];
     }
   }
 

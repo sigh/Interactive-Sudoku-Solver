@@ -698,6 +698,37 @@ await runTest('BitSet.subtract should remove the other set\'s bits', () => {
   assert.deepEqual(b.toSortedArray(), [2, 40, 63]);
 });
 
+await runTest('BitSet.xor should compute symmetric difference in place', () => {
+  const a = new BitSet(96);
+  a.addAll([0, 31, 32, 64]);
+
+  const b = new BitSet(96);
+  b.addAll([31, 32, 63, 95]);
+
+  a.xor(b);
+  assert.deepEqual(a.toSortedArray(), [0, 63, 64, 95]);
+  assert.deepEqual(b.toSortedArray(), [31, 32, 63, 95]);
+});
+
+await runTest('BitSet.firstBit should return lowest set bit index or -1', () => {
+  const bs = new BitSet(96);
+  assert.equal(bs.firstBit(), -1);
+
+  bs.add(95);
+  assert.equal(bs.firstBit(), 95);
+  bs.add(63);
+  assert.equal(bs.firstBit(), 63);
+  bs.add(32);
+  assert.equal(bs.firstBit(), 32);
+  bs.add(31);
+  assert.equal(bs.firstBit(), 31);
+  bs.add(0);
+  assert.equal(bs.firstBit(), 0);
+
+  bs.remove(0);
+  assert.equal(bs.firstBit(), 31);
+});
+
 await runTest('BitSet.count should count set bits', () => {
   const bs = new BitSet(96);
   assert.equal(bs.count(), 0);

@@ -175,6 +175,10 @@ export class Sum extends SudokuConstraintHandler {
     return this._coeffGroups.every(g => g.coeff === 1);
   }
 
+  onlyAbsUnitCoeffs() {
+    return this._coeffGroups.every(g => Math.abs(g.coeff) === 1);
+  }
+
   setComplementCells(cells, valueMask) {
     if (!this.onlyUnitCoeffs()) {
       throw Error("Can't use complementCells with non-unit coefficients.");
@@ -287,7 +291,7 @@ export class Sum extends SudokuConstraintHandler {
       }
     }
 
-    if (this._coeffGroups.every(g => Math.abs(g.coeff) === 1)) {
+    if (this.onlyAbsUnitCoeffs()) {
       this._flags |= FLAG_ONLY_ABS_UNIT_COEFF;
     }
     if (

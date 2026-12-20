@@ -8,7 +8,8 @@ const {
   elementarySymmetricSum,
   mergeSortedArrays,
   sortedArrayCopy,
-  countOnes16bit
+  countOnes16bit,
+  countOnes32bit
 } = await import('../util.js' + self.VERSION_PARAM);
 const { LookupTables } = await import('./lookup_tables.js' + self.VERSION_PARAM);
 const { fnToBinaryKey } = await import('../sudoku_constraint.js' + self.VERSION_PARAM);
@@ -592,6 +593,9 @@ export class SudokuConstraintOptimizer {
     handlerSet.addNonEssential(
       ...this._makeCombinedSumHandlers(unitSumHandlers, cellExclusions, geometry));
 
+    handlerSet.addNonEssential(
+      ...this._makeCanceledSumHandlers(handlerSet, geometry));
+
     this._replaceSizeSpecificSumHandlers(handlerSet, cellExclusions, geometry);
 
     // Don't pass in the sum handlers so that this phase can operate on all the
@@ -599,6 +603,26 @@ export class SudokuConstraintOptimizer {
     this._addSumComplementCells(handlerSet);
 
     return;
+  }
+
+  _makeCanceledSumHandlers(handlerSet, geometry) {
+    const sumHandlers = handlerSet.getAllofType(SumHandlerModule.Sum);
+    if (sumHandlers.length === 0) return [];
+
+    const handlers = deriveCanceledSumHandlers(
+      sumHandlers,
+      handlerSet.getAllofType(HandlerModule.PerfectAllDifferent),
+      handlerSet.numSearchCells(),
+      geometry);
+
+    if (this._debugLogger) {
+      for (const h of handlers) {
+        const args = h instanceof SumHandlerModule.Sum
+          ? { sum: h.sum() } : undefined;
+        this._logAddHandler('_makeCanceledSumHandlers', h, { args });
+      }
+    }
+    return handlers;
   }
 
   _makeCombinedSumHandlers(allSumHandlers, cellExclusions, geometry) {
@@ -1848,13 +1872,15 @@ const maxSumForValueCount = (valueCount, valueOffset) => (
 const maxSumForShape = (geometry) => (
   maxSumForValueCount(geometry.numValues, geometry.valueOffset));
 
+const perfectAllDifferentSum = (handler, lookup, valueOffset) => (
+  lookup.sum[handler.valueMask()] + valueOffset * handler.cells.length);
+
 const fixedSumRegions = (handlers, handlerSet, geometry, numSearchCells) => {
   const lookup = LookupTables.get(geometry.numValues);
   // Each region is intersected with cell sets many times over, so keep its
   // cells as a bitset too.
   const { bitsets } = BitSet.allocatePool(numSearchCells, handlers.length);
   return handlers.map((handler, i) => {
-    const valueMask = handler.valueMask();
     const cellCount = handler.cells.length;
     const cellsBitSet = bitsets[i];
     cellsBitSet.addAll(handler.cells);
@@ -1864,10 +1890,173 @@ const fixedSumRegions = (handlers, handlerSet, geometry, numSearchCells) => {
       cells: handler.cells,
       cellsBitSet,
       cellCount,
-      sum: lookup.sum[valueMask]
-        + geometry.valueOffset * cellCount,
+      sum: perfectAllDifferentSum(handler, lookup, geometry.valueOffset),
     };
   });
 };
 
 const allCells = (geometry) => Array.from({ length: geometry.numGridCells }, (_, i) => i);
+
+// Canonical ±1 linear equation: sum(cells \ neg) - sum(neg) = sum.
+// Invariants:
+// - `cells` and `neg` are BitSets of equal word length, with `neg ⊆ cells`.
+// - `size = cells.count() >= 1`, and the lowest cell in `cells` has coeff +1.
+// - `sum` is an integer (never -0).
+// - `key` uniquely identifies the canonical LHS `(cells, neg)`.
+class SignedEquation {
+  constructor(cells, neg, sum) {
+    if (neg.has(cells.firstBit())) {
+      neg.xor(cells);
+      sum = -sum;
+    }
+    this.cells = cells;
+    this.neg = neg;
+    this.sum = sum || 0;
+    this.size = cells.count();
+    this.key = `${cells.words.join(',')}|${neg.words.join(',')}`;
+  }
+
+  // All-+1 equation over non-empty distinct cell indices in [0, numCells)
+  // with an integer `sum`.
+  static fromPositiveCells(cells, sum, numCells) {
+    const cellSet = new BitSet(numCells);
+    cellSet.addAll(cells);
+    return new SignedEquation(cellSet, new BitSet(numCells), sum);
+  }
+
+  // Returns null if `handler` is empty, has non-±1 coefficients, or has a
+  // non-integer sum. Caller invariant: `handler.cells` are distinct indices
+  // in [0, numCells).
+  static fromSumHandler(handler, numCells) {
+    const cells = handler.cells;
+    const sum = handler.sum();
+    if (!cells.length || !Number.isInteger(sum)) return null;
+    if (handler.onlyUnitCoeffs()) {
+      return SignedEquation.fromPositiveCells(cells, sum, numCells);
+    }
+    if (!handler.onlyAbsUnitCoeffs()) return null;
+    const coeffs = handler.coefficients();
+    const cellSet = new BitSet(numCells);
+    const negSet = new BitSet(numCells);
+    for (let i = 0; i < cells.length; i++) {
+      cellSet.add(cells[i]);
+      if (coeffs[i] === -1) negSet.add(cells[i]);
+    }
+    return new SignedEquation(cellSet, negSet, sum);
+  }
+
+  // Cancels all shared cells with `other` (must have a distinct `key`) if
+  // shared signs are uniform and the result has at most `maxResultSize >= 1`
+  // cells.
+  cancelWith(other, maxResultSize) {
+    if (Math.abs(this.size - other.size) > maxResultSize) return null;
+    const si = this.cells.words;
+    const ni = this.neg.words;
+    const sj = other.cells.words;
+    const nj = other.neg.words;
+    const numWords = si.length;
+
+    let sharedCount = 0;
+    let sameSign = 0;
+    let oppSign = 0;
+    for (let w = 0; w < numWords; w++) {
+      const sh = si[w] & sj[w];
+      if (!sh) continue;
+      const diff = (ni[w] ^ nj[w]) & sh;
+      oppSign |= diff;
+      sameSign |= sh ^ diff;
+      if (sameSign && oppSign) return null;
+      sharedCount += countOnes32bit(sh);
+    }
+    if (!sharedCount) return null;
+
+    const resSize = this.size + other.size - 2 * sharedCount;
+    if (resSize > maxResultSize) return null;
+
+    const sum = sameSign ? this.sum - other.sum : this.sum + other.sum;
+    const resCells = this.cells.clone();
+    resCells.xor(other.cells);
+    const resNeg = other.neg.clone();
+    if (sameSign) resNeg.xor(other.cells);
+    resNeg.union(this.neg);
+    resNeg.intersect(resCells);
+    return new SignedEquation(resCells, resNeg, sum);
+  }
+
+  toSumHandler() {
+    const cells = this.cells.toSortedArray();
+    const negCount = this.neg.count();
+    if (negCount === 0) return new SumHandlerModule.Sum(cells, this.sum);
+
+    // Orient so posCount >= negCount (matches Sum.makeEqual and keeps positive
+    // pairs/triples on Sum's fast exclusion path).
+    const flip = 2 * negCount > this.size;
+    const sum = flip ? (-this.sum || 0) : this.sum;
+    const coeffs = cells.map(c => (this.neg.has(c) !== flip) ? -1 : 1);
+    return new SumHandlerModule.Sum(cells, sum, coeffs);
+  }
+}
+
+// Derive short (±1 coefficient, ≤4 cell) linear equations by repeatedly
+// adding/subtracting existing ±1 equations whenever all shared cells cancel
+// and the result does not grow beyond both inputs.
+const deriveCanceledSumHandlers = (sumHandlers, perfectAllDiffs, numCells, geometry) => {
+  const MAX_ROWS = 256;
+  const MAX_DERIVED_TERMS = 4;
+
+  const rows = [];
+  const pairs = [];
+  const known = new Map(); // eq.key -> eq.sum
+  const emitted = [];
+
+  // Returns a False handler if `eq` contradicts a known equation, else null.
+  const add = (eq, isDerived) => {
+    const prev = known.get(eq.key);
+    if (prev !== undefined) {
+      return prev === eq.sum ? null : new HandlerModule.False(eq.cells.toSortedArray());
+    }
+
+    // Reduce derived 3- and 4-cell sums that contain a known 2-cell pair so we
+    // emit the tighter 1- or 2-cell consequence instead of a redundant sum.
+    if (isDerived && (eq.size === 3 || eq.size === 4)) {
+      for (const pair of pairs) {
+        const reduced = eq.cancelWith(pair, eq.size - 2);
+        if (reduced) return add(reduced, true);
+      }
+    }
+
+    known.set(eq.key, eq.sum);
+    if (eq.size === 2) pairs.push(eq);
+    if (rows.length < MAX_ROWS) rows.push(eq);
+    if (isDerived) emitted.push(eq.toSumHandler());
+    return null;
+  };
+
+  for (const h of sumHandlers) {
+    const eq = SignedEquation.fromSumHandler(h, numCells);
+    const contra = eq && add(eq, false);
+    if (contra) return [contra];
+  }
+
+  const lookup = LookupTables.get(geometry.numValues);
+  for (const h of perfectAllDiffs) {
+    const eq = SignedEquation.fromPositiveCells(
+      h.cells, perfectAllDifferentSum(h, lookup, geometry.valueOffset), numCells);
+    const contra = add(eq, false);
+    if (contra) return [contra];
+  }
+
+  // Repeated non-growing cancellation: never exceed max(ri.size, rj.size).
+  for (let i = 1; i < rows.length && rows.length < MAX_ROWS; i++) {
+    const ri = rows[i];
+    for (let j = 0; j < i && rows.length < MAX_ROWS; j++) {
+      const rj = rows[j];
+      const maxSize = Math.min(MAX_DERIVED_TERMS, Math.max(ri.size, rj.size));
+      const eq = ri.cancelWith(rj, maxSize);
+      const contra = eq && add(eq, true);
+      if (contra) return [contra];
+    }
+  }
+
+  return emitted;
+};

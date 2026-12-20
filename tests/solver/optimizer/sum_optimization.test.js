@@ -1190,4 +1190,105 @@ await runTest('complete-cancellation checks emit False on mismatched totals', as
       + '.Cage~3~R4C1~R4C2.Cage~3~R4C3~R4C4').count > 0);
 });
 
+await runTest('_makeCanceledSumHandlers: derives short equations with clean invariants', () => {
+  const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
+  const geometry = CellGeometry.fromGridSize(9);
+
+  // 1. Cancellation (4+2 -> 4) orients emitted Sum with posCount >= negCount.
+  {
+    const h1 = new SumHandlerModule.Sum([8, 17, 26, 35], 24);
+    const h2 = new SumHandlerModule.Sum([7, 8], 6);
+    const handlerSet = new HandlerSet([h1, h2], geometry.numGridCells);
+
+    const derived = optimizer._makeCanceledSumHandlers(handlerSet, geometry);
+    assert.equal(derived.length, 1);
+    assert.ok(derived[0] instanceof SumHandlerModule.Sum);
+    // Oriented positively: R2C9 + R3C9 + R4C9 - R1C8 = 18.
+    assert.deepEqual([...derived[0].cells], [7, 17, 26, 35]);
+    assert.deepEqual(derived[0].coefficients(), [-1, 1, 1, 1]);
+    assert.equal(derived[0].sum(), 18);
+  }
+
+  // 2. Non-growing invariant: two 3-cell arrows sharing 1 hub cell (3+3 -> 4)
+  // must NOT emit a redundant 4-cell sum.
+  {
+    const a1 = new SumHandlerModule.Sum([0, 1, 2], 0, [1, 1, -1]);
+    const a2 = new SumHandlerModule.Sum([2, 3, 4], 0, [-1, 1, 1]);
+    const handlerSet = new HandlerSet([a1, a2], geometry.numGridCells);
+
+    assert.deepEqual(optimizer._makeCanceledSumHandlers(handlerSet, geometry), []);
+  }
+
+  // 3. Derived 4-cell sum containing a known 2-cell pair reduces to the
+  // complementary 2-cell sum; derived 3-cell sum reduces to a 1-cell sum.
+  {
+    // A+B+E+F = 18, E+F-C-D = 2 => A+B+C+D = 16; with known A+B = 7 => C+D = 9.
+    const eq1 = new SumHandlerModule.Sum([0, 1, 4, 5], 18);
+    const eq2 = new SumHandlerModule.Sum([4, 5, 2, 3], 2, [1, 1, -1, -1]);
+    const pair = new SumHandlerModule.Sum([0, 1], 7);
+    const handlerSet = new HandlerSet([eq1, eq2, pair], geometry.numGridCells);
+
+    const derived = optimizer._makeCanceledSumHandlers(handlerSet, geometry);
+    const cd = derived.find(
+      h => h instanceof SumHandlerModule.Sum && h.cells.length === 2
+        && h.cells[0] === 2 && h.cells[1] === 3);
+    assert.ok(cd, 'expected complementary 2-cell sum C+D=9');
+    assert.equal(cd.sum(), 9);
+    assert.equal(
+      derived.find(h => h instanceof SumHandlerModule.Sum && h.cells.length === 4),
+      undefined,
+    );
+  }
+  {
+    // A+B+D+E = 15, C-D-E = -3 => A+B+C = 12; with known A+B = 7 => C = 5.
+    const eq1 = new SumHandlerModule.Sum([0, 1, 3, 4], 15);
+    const eq2 = new SumHandlerModule.Sum([2, 3, 4], -3, [1, -1, -1]);
+    const pair = new SumHandlerModule.Sum([0, 1], 7);
+    const handlerSet = new HandlerSet([eq1, eq2, pair], geometry.numGridCells);
+
+    const derived = optimizer._makeCanceledSumHandlers(handlerSet, geometry);
+    const single = derived.find(
+      h => h instanceof SumHandlerModule.Sum && h.cells.length === 1 && h.cells[0] === 2);
+    assert.ok(single, 'expected 3-cell sum to reduce against known pair to C=5');
+    assert.equal(single.sum(), 5);
+  }
+
+  // 4. Contradiction detection: colliding canonical sums emit False immediately.
+  {
+    const eq1 = new SumHandlerModule.Sum([0, 1, 2], 10);
+    const eq2 = new SumHandlerModule.Sum([1, 2], 6); // cell 0 = 4
+    const eq3 = new SumHandlerModule.Sum([0, 3], 10);
+    const eq4 = new SumHandlerModule.Sum([3], 5);    // cell 0 = 5
+    const handlerSet = new HandlerSet([eq1, eq2, eq3, eq4], geometry.numGridCells);
+    const derived = optimizer._makeCanceledSumHandlers(handlerSet, geometry);
+    assert.equal(derived.length, 1);
+    assert.ok(derived[0] instanceof HandlerModule.False);
+  }
+
+  // 5. PerfectAllDifferent cancels with even a single Sum handler.
+  {
+    const pad = new HandlerModule.PerfectAllDifferent([0, 1, 2, 3], 0b1111); // sum = 10
+    const s1 = new SumHandlerModule.Sum([0, 1], 3);
+    const handlerSet = new HandlerSet([pad, s1], geometry.numGridCells);
+    const derived = optimizer._makeCanceledSumHandlers(handlerSet, geometry);
+    assert.equal(derived.length, 1);
+    assert.ok(derived[0] instanceof SumHandlerModule.Sum);
+    assert.deepEqual([...derived[0].cells], [2, 3]);
+    assert.equal(derived[0].sum(), 7);
+  }
+
+  // 6. 0-based alphabet emits canonical 1-cell Sum([0], 0) cleanly.
+  {
+    const g4Zero = CellGeometry.fromGridSize(4, 4, 4, -1);
+    const eq1 = new SumHandlerModule.Sum([0, 1, 2], 3);
+    const eq2 = new SumHandlerModule.Sum([1, 2], 3);
+    const handlerSet = new HandlerSet([eq1, eq2], g4Zero.numGridCells);
+    const derived = optimizer._makeCanceledSumHandlers(handlerSet, g4Zero);
+    assert.equal(derived.length, 1);
+    assert.ok(derived[0] instanceof SumHandlerModule.Sum);
+    assert.deepEqual([...derived[0].cells], [0]);
+    assert.equal(derived[0].sum(), 0);
+  }
+});
+
 logSuiteComplete('optimizer/sum_optimization');

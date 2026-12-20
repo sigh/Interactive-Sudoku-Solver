@@ -24,7 +24,8 @@ await runTest('_optimizeTaxicab: creates region handler for grid-house sized Per
   const numCells = geometry.numGridCells;
 
   const houseCells = Array.from({ length: 9 }, (_, i) => i);
-  const houseHandler = new HandlerModule.PerfectAllDifferent(houseCells);
+  const houseHandler = new HandlerModule.PerfectAllDifferent(
+    houseCells, LookupTables.allValues(geometry.numValues));
   const taxicabHandler = createTaxicabHandler(0, geometry.numValues);
 
   const handlerSet = new HandlerSet(
@@ -44,7 +45,8 @@ await runTest('_optimizeTaxicab: no-op when no taxicab handlers are present', ()
   const numCells = geometry.numGridCells;
 
   const houseCells = Array.from({ length: 9 }, (_, i) => i);
-  const houseHandler = new HandlerModule.PerfectAllDifferent(houseCells);
+  const houseHandler = new HandlerModule.PerfectAllDifferent(
+    houseCells, LookupTables.allValues(geometry.numValues));
   const padHandler = new HandlerModule.PerfectAllDifferent([9, 10, 11, 12], 0b1111);
 
   const handlerSet = new HandlerSet(
@@ -103,7 +105,8 @@ await runTest('_optimizeTaxicab: creates region handlers for mixed PerfectAllDif
   const numCells = geometry.numGridCells;
 
   const houseCells = Array.from({ length: 9 }, (_, i) => i);
-  const houseHandler = new HandlerModule.PerfectAllDifferent(houseCells);
+  const houseHandler = new HandlerModule.PerfectAllDifferent(
+    houseCells, LookupTables.allValues(geometry.numValues));
 
   const padCells = [9, 10, 11, 12];
   const valueMask = 0b1111;

@@ -15,7 +15,7 @@ const { PerfectAllDifferent } = await import('../../js/solver/handlers.js');
 await runTest('PerfectAllDifferent should detect and fix hidden singles', () => {
   const context = new GridTestContext({ gridSize: 9 });
   const cells = context.cells(9);
-  const handler = new PerfectAllDifferent(cells);
+  const handler = new PerfectAllDifferent(cells, valueMask(1, 2, 3, 4, 5, 6, 7, 8, 9));
 
   const grid = context.grid;
   context.initializeHandler(handler);
@@ -38,7 +38,7 @@ await runTest('PerfectAllDifferent should detect and fix hidden singles', () => 
 await runTest('PerfectAllDifferent should fail when required value missing from all cells', () => {
   const context = new GridTestContext({ gridSize: 9 });
   const cells = context.cells(9);
-  const handler = new PerfectAllDifferent(cells);
+  const handler = new PerfectAllDifferent(cells, valueMask(1, 2, 3, 4, 5, 6, 7, 8, 9));
 
   const grid = context.grid;
   context.initializeHandler(handler);
@@ -57,7 +57,7 @@ await runTest('PerfectAllDifferent should fail when required value missing from 
 await runTest('PerfectAllDifferent should not modify cells when no hidden singles exist', () => {
   const context = new GridTestContext({ gridSize: 9 });
   const cells = context.cells(9);
-  const handler = new PerfectAllDifferent(cells);
+  const handler = new PerfectAllDifferent(cells, valueMask(1, 2, 3, 4, 5, 6, 7, 8, 9));
 
   const grid = context.grid;
   context.initializeHandler(handler);
@@ -74,7 +74,7 @@ await runTest('PerfectAllDifferent should not modify cells when no hidden single
 await runTest('PerfectAllDifferent should pass when all cells have distinct fixed values', () => {
   const context = new GridTestContext({ gridSize: 9 });
   const cells = context.cells(9);
-  const handler = new PerfectAllDifferent(cells);
+  const handler = new PerfectAllDifferent(cells, valueMask(1, 2, 3, 4, 5, 6, 7, 8, 9));
 
   const grid = context.grid;
   context.initializeHandler(handler);
@@ -93,7 +93,7 @@ await runTest('PerfectAllDifferent allValues should reflect cell candidates, not
   // 6 cells in a grid with numValues=9, but cells only have values 1-6.
   const context = new GridTestContext({ gridSize: [1, 6], numValues: 9 });
   const cells = context.cells(6);
-  const handler = new PerfectAllDifferent(cells);
+  const handler = new PerfectAllDifferent(cells, valueMask(1, 2, 3, 4, 5, 6));
 
   const grid = context.grid;
   for (let i = 0; i < 6; i++) {
@@ -114,7 +114,7 @@ await runTest('PerfectAllDifferent allValues should reflect cell candidates, not
 await runTest('PerfectAllDifferent should detect hidden singles with non-default value set', () => {
   const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
   const cells = context.cells(4);
-  const handler = new PerfectAllDifferent(cells);
+  const handler = new PerfectAllDifferent(cells, valueMask(1, 2, 3, 4));
 
   const grid = context.grid;
   context.initializeHandler(handler);
@@ -135,7 +135,7 @@ await runTest('PerfectAllDifferent should detect hidden singles with non-default
 await runTest('PerfectAllDifferent should handle restricted value sets', () => {
   const context = new GridTestContext({ gridSize: [1, 6], numValues: 10 });
   const cells = context.cells(6);
-  const handler = new PerfectAllDifferent(cells);
+  const handler = new PerfectAllDifferent(cells, valueMask(1, 2, 3, 4, 5, 6));
 
   const grid = context.grid;
   for (let i = 0; i < 6; i++) {
@@ -161,7 +161,7 @@ await runTest('PerfectAllDifferent should handle restricted value sets', () => {
 await runTest('PerfectAllDifferent should fail when required value is missing', () => {
   const context = new GridTestContext({ gridSize: [1, 4], numValues: 10 });
   const cells = context.cells(4);
-  const handler = new PerfectAllDifferent(cells);
+  const handler = new PerfectAllDifferent(cells, valueMask(1, 2, 3, 4));
 
   const grid = context.grid;
   for (let i = 0; i < 4; i++) {
@@ -179,12 +179,14 @@ await runTest('PerfectAllDifferent should fail when required value is missing', 
   assert.equal(result, false, 'should fail when a required value is missing');
 });
 
-await runTest('PerfectAllDifferent stores valueMask from constructor', () => {
+await runTest('PerfectAllDifferent validates and stores valueMask from constructor', () => {
   const h1 = new PerfectAllDifferent([0, 1, 2], 0b1110);
   assert.equal(h1.valueMask(), 0b1110);
 
-  const h2 = new PerfectAllDifferent([0, 1, 2]);
-  assert.equal(h2.valueMask(), 0, 'default valueMask should be 0');
+  assert.throws(() => new PerfectAllDifferent([0, 1, 2]));
+  assert.throws(() => new PerfectAllDifferent([0, 1, 2], 0));
+  assert.throws(() => new PerfectAllDifferent([0, 1, 2], 0b11));
+  assert.throws(() => new PerfectAllDifferent([0, 1, 2], 0b1111));
 });
 
 logSuiteComplete('perfect_all_different.test.js');

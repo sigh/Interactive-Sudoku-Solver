@@ -939,6 +939,12 @@ await runTest('Sum normalizes coefficients and target sum by their GCD', () => {
   assert.deepEqual(coprime.coefficients(), [6, 10, 15]);
 });
 
+await runTest('Sum.onlyAbsUnitCoeffs identifies ±1-coefficient sums', () => {
+  assert.equal(new Sum([0, 1, 2], 6).onlyAbsUnitCoeffs(), true);
+  assert.equal(new Sum([0, 1, 2, 3], 4, [1, -1, 1, -1]).onlyAbsUnitCoeffs(), true);
+  assert.equal(new Sum([0, 1], 5, [2, -1]).onlyAbsUnitCoeffs(), false);
+});
+
 await runTest('Sum rejects indivisible common-factor targets during initialize (1-based and 0-based)', () => {
   for (const offset of [0, -1]) {
     const context = new GridTestContext({ gridSize: [1, 7], numValues: 9, valueOffset: offset });

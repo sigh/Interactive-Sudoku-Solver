@@ -747,8 +747,12 @@ export class HandlerUtil {
 // the number of cells.
 export class PerfectAllDifferent extends SudokuConstraintHandler {
   constructor(cells, valueMask) {
+    if (!valueMask || countOnes16bit(valueMask) !== cells.length) {
+      throw new Error(
+        `PerfectAllDifferent valueMask must have ${cells.length} bits set.`);
+    }
     super(cells);
-    this._valueMask = valueMask || 0;
+    this._valueMask = valueMask;
   }
 
   valueMask() {
@@ -756,10 +760,8 @@ export class PerfectAllDifferent extends SudokuConstraintHandler {
   }
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
-    this._valueMask = HandlerUtil.cellsAllValues(
-      initialGridCells, this.cells);
-
-    return true;
+    return HandlerUtil.cellsAllValues(
+      initialGridCells, this.cells) === this._valueMask;
   }
 
   enforceConsistency(grid, pQueue) {
