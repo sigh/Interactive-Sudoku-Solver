@@ -637,4 +637,35 @@ await runTest('TrueCandidates witnessSolutions match valuesAt', async () => {
   }
 });
 
+await runTest('TrueCandidates uses grid minValue on 0-based grids and bounds-checks countAt', async () => {
+  const solver = new SimpleSolver();
+  const candidates = await solver.trueCandidates('.Shape~4x4~0-3.~R1C1_0', 2);
+
+  assert.deepEqual(candidates.valuesAt('R1C1'), [0]);
+  assert.deepEqual(candidates.valuesAt(1, 2), [1, 2, 3]);
+
+  assert.equal(candidates.countAt('R1C1', 0), 2);
+  assert.equal(candidates.countAt('R1C1', 1), 0);
+  assert.equal(candidates.countAt(1, 2, 0), 0);
+  assert.equal(candidates.countAt(1, 2, 3), 2);
+
+  // Out-of-range values return 0 rather than NaN or reading adjacent cells.
+  assert.equal(candidates.countAt('R1C1', -1), 0);
+  assert.equal(candidates.countAt('R1C1', 4), 0);
+  assert.equal(candidates.countAt('R1C1', 5), 0);
+  assert.equal(candidates.countAt('R1C2', -1), 0);
+  assert.equal(candidates.countAt('R1C2', 1.5), 0);
+
+  const byCell = new Map();
+  for (const { cell, value, count } of candidates) {
+    assert.ok(value >= 0 && value <= 3, `Unexpected value ${value} for 0-3 grid`);
+    assert.equal(count, candidates.countAt(cell, value));
+    if (!byCell.has(cell)) byCell.set(cell, []);
+    byCell.get(cell).push(value);
+  }
+  assert.deepEqual(byCell.get('R1C1'), [0]);
+  assert.deepEqual(byCell.get('R1C2'), [1, 2, 3]);
+  assert.equal(candidates.toString().slice(0, 8), '0....123');
+});
+
 logSuiteComplete('SimpleSolver');

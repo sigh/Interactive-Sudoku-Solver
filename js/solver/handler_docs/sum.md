@@ -8,10 +8,12 @@ interface in general, see [README.md](../README.md).
 The presentation is self-contained and aimed at a reader comfortable with bitmask
 manipulation and basic interval reasoning. Each rule is given with an argument for
 why its pruning is *sound* — why it never removes a candidate that takes part in
-some valid solution. Most of the handler achieves **bounds consistency** (it
-reasons about the smallest and largest reachable totals); the special cases —
-small cell counts and pure killer cages — are filtered **exactly** (GAC). We are
-explicit below about which is which.
+some valid solution. Most of the handler achieves **bounds consistency** (it reasons about the
+smallest and largest reachable totals); the small-case filters (§6) achieve
+**generalized arc consistency (GAC)** on single-cell, unit-pair, and
+all-distinct unit-triple residuals, while pure killer cages (§7) apply a sound
+combination-level filter that is stronger than bounds consistency but weaker
+than full GAC. We are explicit below about what each pass guarantees.
 
 ## 1. Problem Statement
 
@@ -104,7 +106,7 @@ grid share them):
   (a reflection of value space). It turns "the complement that reaches a target"
   and "a negative coefficient" into ordinary lookups (§6).
 - `killerCageSums[k][s]` — every value mask of exactly `k` distinct values summing
-  to `s`. The basis of exact cage filtering (§7).
+  to `s`. The basis of killer-cage combination filtering (§7).
 - `pairwiseSums`, `doubles` — for three-cell exact filtering (§6): the set of
   sums reachable by one value from each of two cells (distinct), and the set of
   doubled values `2v` used to add back the equal-value case when two cells may
@@ -127,7 +129,7 @@ function enforceConsistency(grid):
 
     if a complement set is attached: enforce cage/complement          # §8; return
     if few unfixed cells:            return OK            # nothing more to add
-    if pure cage:                    exact cage filtering              # §7
+    if pure cage:                    killer-cage combination filtering  # §7
     else:                            uniqueness-aware tightening       # §5
     return OK
 ```
@@ -204,9 +206,14 @@ function restrictCellsWithCoefficients(grid, sum, coeffGroups):
         intersect every cell of the group with that mask
 ```
 
-`seenMin` is built greedily: start from the smallest candidate, and each further
-cell contributes the smallest still-unused value at or above its own minimum;
-`seenMax` is the mirror image (built in reversed value space). If either runs past
+`seenMin` is built greedily from each cell's **minimum only** (ignoring holes
+in its candidate set): start from the smallest candidate of the first cell, and
+each further cell contributes the smallest still-unused value at or above its
+own minimum; `seenMax` is the mirror image (built in reversed value space from
+each cell's maximum). For example, two `{1, 4}` cells yield `seenMin = {1, 2}`
+(lower bound `3`) rather than `{1, 4}` (`5`). Because this only relaxes the
+per-cell domains, it remains a valid lower/upper bound on every distinct
+assignment (just not always the tightest attainable one). If either runs past
 the value range, the group cannot supply `t` distinct values and the constraint
 fails on the spot.
 
@@ -239,8 +246,14 @@ equation exactly against the *target* `targetSum = sum − fixedSum`.
 `−1` coefficient has its mask replaced by `reverse[mask]` and the target raised by
 `numValues + 1`. Since `−v + (numValues+1) = (numValues+1−v)`, the reflected cell
 behaves exactly like a positive one, and the cells are un-reflected afterwards.
-These cases are GAC for the residual equation: every kept value has an explicit
-completing assignment, and every removed value has none.
+**Exactness.** One unfixed cell (any coefficient), two unfixed cells with
+`|coeff| = 1`, and three unfixed cells with `|coeff| = 1` (`numValues ≤ 9`) that
+all belong to the same exclusion group are **GAC** for the residual equation:
+every kept value has an explicit completing assignment, and every removed value
+has none. When three unfixed cells span multiple exclusion groups, the mixed
+triple path builds `sums` from the other two cells without excluding the third
+cell's value when one of the pair shares its exclusion group — so that mixed
+case is sound but not full GAC.
 
 `HandlerUtil.enforceRequiredValueExclusions` removes required values from
 cells excluded by every possible location of that value in the pair or triple.
@@ -250,35 +263,64 @@ total, independent of current domains; total 8 requires 1. The table is computed
 once per digit range. Peer bitsets are intersected and changed cells queued for
 propagation. Reflected domains cannot supply these exclusions.
 
-## 7. Exact Killer-Cage Filtering
+## 7. Killer-Cage Combination Filtering
 
 A pure cage — unit coefficients, a single exclusion group of distinct cells — is
-filtered exactly by enumerating value combinations.
+filtered by enumerating candidate **digit sets** from `killerCageSums` and
+testing two sound necessary conditions against the cells' current domains.
 
 ```text
 function restrictCellsSingleExclusionGroup(grid, sum, cells):
-    fixedValues, allValues ← OR of fixed / of all candidates
+    fixedValues, allValues, nonUniqueValues ← scan cell domains
     if popcount(allValues) < numCells:        return CONFLICT   # too few values
     if allValues = fixedValues:               return fixedSum = sum  # fully fixed
     target ← sum − sum(fixedValues)
+    uniqueValues ← unfixedValues \ nonUniqueValues
+    sortedCells  ← unfixed cells with domain ⊂ unfixedValues, sorted by |domain|
+    uniqueCells  ← cells holding at least one value from uniqueValues
     possibilities ← 0;  required ← unfixedValues
     for each option in killerCageSums[numUnfixed][target]:
-        if option ⊆ unfixedValues:            # a feasible distinct combination
-            possibilities |= option
-            required      &= option            # values common to all options
+        if option ⊄ unfixedValues:                     continue
+        if any cell in uniqueCells holds ≥ 2 values of option: continue
+        if any prefix sortedCells[0..j] has ≤ j values of option: continue
+        possibilities |= option
+        required      &= option
+        for each cell u in uniqueCells:
+            uniqueCellPossibilities[u] |= (option ∩ unique(u)) or option
     if possibilities = 0:                      return CONFLICT
-    remove unfixedValues \ possibilities from every cell        # GAC pruning
-    expose hidden singles among required values                 # value in exactly one cell
-    enforce required-value exclusions for the rest
+    remove unfixedValues \ possibilities from every cell
+    intersect each cell u in uniqueCells with uniqueCellPossibilities[u]
+    enforce required-value exclusions for required ∩ nonUniqueValues
 ```
 
-`killerCageSums[k][s]` lists every set of `k` distinct values summing to `s`, so
-`possibilities` is the union of all combinations the cage can still take. Removing
-the values outside it is GAC: a value survives iff it belongs to some valid
-combination. `required` (the intersection of all feasible combinations) holds
-values that must appear; a required value with a single candidate cell is a hidden
-single and is placed, and the others drive ordinary house-style eliminations
-elsewhere.
+`killerCageSums[k][s]` lists every set of `k` distinct values summing to `s`.
+Each option is kept only if it passes three necessary conditions for being
+assignable to the unfixed cells:
+
+1. **Union containment:** every digit in the option appears somewhere in
+   `unfixedValues`.
+2. **Unique-location check:** no cell can be forced to take two distinct digits
+   that appear only in that cell. For surviving options, a cell holding a unique
+   digit present in the option must take that digit (which narrows its per-cell
+   `uniqueCellPossibilities` and exposes hidden singles when a unique digit is
+   required by every option).
+3. **Sorted-prefix Hall check:** the first `j + 1` most-restricted cells must
+   collectively contain at least `j + 1` digits of the option.
+
+**Soundness vs. GAC.** Every rejected option is provably unassignable, so the
+eliminations — removing values outside `possibilities`, intersecting
+unique-value cells with `uniqueCellPossibilities`, and running
+`HandlerUtil.enforceRequiredValueExclusions` on non-unique `required` digits —
+are sound. However, this pass does **not** enforce full GAC on assignments to
+individual cells:
+
+- The sorted-prefix check tests only prefixes of `sortedCells`, not arbitrary
+  subsets, so some unassignable options (and contradictions) can pass.
+- Surviving options are merged into one cage-wide `possibilities` mask (except
+  for `uniqueCells`), so a digit supported in one cell can stay in another cell
+  that cannot take it. For example, in a 4-cell `Cage~10` with domains
+  `{1,2}, {1,2}, {2,3,4,5}, {2,3,4,5}`, this filter removes `5` but leaves `2`
+  in the last two cells even though `{1,2}` is consumed by the first two.
 
 ## 8. Complement Optimization
 
@@ -316,8 +358,6 @@ viable only if its *complement* can also be placed in the remaining house cells.
   lets both §4 and §5 stop as soon as the remaining slack provably cannot remove
   anything from any smaller-coefficient group.
 - **Layering.** The cheap aggregate bounds (§3) run every call and resolve the
-  common cases; the exact filters (§6–§8) run only when the structure makes them
-  affordable, so the handler stays fast on large cages while still reaching GAC
-  where it matters.
-
-```
+  common cases; the stronger filters (§6–§8) run only when the structure makes
+  them affordable, keeping the handler fast on large cages while reaching GAC on
+  the exact small cases (§6) and combination-level pruning on pure cages (§7).

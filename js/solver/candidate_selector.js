@@ -525,7 +525,7 @@ export class CandidateSelector {
         if (linkedCell !== NO_LINKED_CELL) {
           const linkedValues = gridState[linkedCell];
           if ((linkedValues & (linkedValues - 1)) === 0) {
-            scoreUnnormalized <<= 2;
+            scoreUnnormalized *= 4;
           }
         }
       }

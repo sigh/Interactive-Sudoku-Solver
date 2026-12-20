@@ -243,6 +243,7 @@ export class TrueCandidates {
     this._geometry = geometry;
     this._limit = limit;
     this._numValues = geometry.numValues;
+    this._minValue = geometry.minValue();
     this._solutions = solutions.map(s => new Solution(s, geometry));
   }
 
@@ -258,15 +259,16 @@ export class TrueCandidates {
    * Get all candidate values at a cell.
    * @param {string|number} cellIdOrRow - Cell ID (e.g., 'R5C3') or row (1-indexed)
    * @param {number} [col] - Column (1-indexed), required if first arg is row
-   * @returns {number[]} Array of candidate values (1-indexed)
+   * @returns {number[]} Array of candidate values
    */
   valuesAt(cellIdOrRow, col) {
     const idx = cellIndex(this._geometry, cellIdOrRow, col);
     const baseIndex = idx * this._numValues;
+    const minValue = this._minValue;
     const values = [];
     for (let i = 0; i < this._numValues; i++) {
       if (this._counts[baseIndex + i] > 0) {
-        values.push(i + 1);
+        values.push(minValue + i);
       }
     }
     return values;
@@ -276,7 +278,7 @@ export class TrueCandidates {
    * Get the count for a specific value at a cell (capped to limit).
    * @param {string|number} cellIdOrRow - Cell ID (e.g., 'R5C3') or row (1-indexed)
    * @param {number} colOrValue - Column (1-indexed) if first arg is row, or value if first arg is cellId
-   * @param {number} [value] - The value (1-indexed), required if first arg is row
+   * @param {number} [value] - The value, required if first arg is row
    * @returns {number} Count of solutions containing this value
    */
   countAt(cellIdOrRow, colOrValue, value) {
@@ -288,7 +290,11 @@ export class TrueCandidates {
       idx = cellIndex(this._geometry, cellIdOrRow, colOrValue);
       v = value;
     }
-    const countIndex = idx * this._numValues + (v - 1);
+    const offset = v - this._minValue;
+    if (!Number.isInteger(offset) || offset < 0 || offset >= this._numValues) {
+      return 0;
+    }
+    const countIndex = idx * this._numValues + offset;
     return Math.min(this._counts[countIndex], this._limit);
   }
 
@@ -298,6 +304,7 @@ export class TrueCandidates {
    */
   *[Symbol.iterator]() {
     const numCells = this._geometry.numGridCells;
+    const minValue = this._minValue;
     for (let i = 0; i < numCells; i++) {
       const baseIndex = i * this._numValues;
       for (let v = 0; v < this._numValues; v++) {
@@ -305,7 +312,7 @@ export class TrueCandidates {
         if (count > 0) {
           yield {
             cell: this._geometry.makeCellIdFromIndex(i),
-            value: v + 1,
+            value: minValue + v,
             count: Math.min(count, this._limit),
           };
         }
@@ -319,7 +326,7 @@ export class TrueCandidates {
    */
   toString() {
     const numCells = this._geometry.numGridCells;
-    const minValue = this._geometry.minValue();
+    const minValue = this._minValue;
     const maxValue = this._geometry.maxValue();
     const chars = [];
     for (let i = 0; i < numCells; i++) {

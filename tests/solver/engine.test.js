@@ -951,6 +951,17 @@ await runTest('cell priorities boost linked cell pairs', () => {
   assert.equal(priorities[regionCells[3]], 7);
 });
 
+await runTest('max valid SearchPriority on linked cells does not overflow cell selection', () => {
+  const puzzle = '.Shape~3x3.ChaosConstruction.SearchPriority~536870911~R1C1~R1C2~R3C3~CC5~CC8~CC9';
+  const solver = buildSolver(SudokuParser.parseText(puzzle));
+  assert.equal(solver.countSolutions(), 72);
+  assert.ok(solver.nthSolution(71));
+  assert.equal(solver.nthSolution(72), null);
+  assert.ok(solver.solveAllPossibilities(2));
+  const estimate = solver.estimatedCountSolutions(16, 0);
+  assert.ok(Number.isFinite(estimate) && estimate > 0);
+});
+
 await runTest('_setUpHandlers sorts by cell count, ASCII class name, and numeric cells', () => {
   class BHandler extends SudokuConstraintHandler { }
   class aHandler extends SudokuConstraintHandler { }
