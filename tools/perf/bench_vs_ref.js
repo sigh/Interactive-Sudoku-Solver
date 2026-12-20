@@ -196,7 +196,9 @@ const run = (cwd, passthrough) => {
   }
   const map = new Map();
   for (const row of rows) {
-    map.set(row.puzzle, {
+    const key = row.orderSeed !== undefined
+      ? `${row.puzzle} [order=${row.orderSeed}]` : row.puzzle;
+    map.set(key, {
       counters: normCounters(row),
       // ms is the best (min) time. median/max come from benchmark_puzzles' new
       // spread fields; an older ref predating them reports only ms, so fall back
@@ -207,6 +209,56 @@ const run = (cwd, passthrough) => {
     });
   }
   return map;
+};
+
+const medianOf = (sorted) => {
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+const renderSummary = (comparable, excludedCapped, statusFlips) => {
+  const lines = [];
+  if (excludedCapped.length) {
+    lines.push(
+      `excluded ${excludedCapped.length} capped pair(s): ${excludedCapped.join(', ')}`);
+  }
+  for (const flip of statusFlips) lines.push(`status flip: ${flip}`);
+
+  const ratios = comparable
+    .filter((p) => p.bMs > 0)
+    .map((p) => ({ name: p.name, ratio: p.hMs / p.bMs }));
+  if (ratios.length >= 2) {
+    const sorted = ratios.map((r) => r.ratio).sort((a, b) => a - b);
+    let faster = 0, slower = 0, flat = 0;
+    for (const r of sorted) {
+      if (r < 0.99) faster++; else if (r > 1.01) slower++; else flat++;
+    }
+    lines.push(
+      `per-puzzle min ratio: median=${medianOf(sorted).toFixed(3)} ` +
+      `(faster ${faster}, slower ${slower}, flat ${flat})`);
+    const worst = ratios
+      .filter((r) => r.ratio > 1.02)
+      .sort((a, b) => b.ratio - a.ratio)
+      .slice(0, 3);
+    if (worst.length) {
+      lines.push(
+        'worst regressions: ' + worst.map((w) => `${w.name} (${w.ratio.toFixed(3)}x)`).join(', '));
+    }
+  }
+  if (comparable.length >= 5) {
+    const trimmed = [...comparable]
+      .sort((a, b) => Math.abs(b.hMs - b.bMs) - Math.abs(a.hMs - a.bMs))
+      .slice(2);
+    const tB = trimmed.reduce((s, p) => s + p.bMs, 0);
+    const tH = trimmed.reduce((s, p) => s + p.hMs, 0);
+    const tBMed = trimmed.reduce((s, p) => s + p.bMed, 0);
+    const tHMed = trimmed.reduce((s, p) => s + p.hMed, 0);
+    if (tB > 0 && tBMed > 0) {
+      lines.push(
+        `excl. top 2 ms movers: min=${(tH / tB).toFixed(3)} med=${(tHMed / tBMed).toFixed(3)}`);
+    }
+  }
+  return lines.join('\n');
 };
 
 // Render rows as a space-aligned table (same approach as benchmark_puzzles): the
@@ -256,36 +308,52 @@ const main = () => {
     rmSync(baseDir, { recursive: true, force: true });
   }
 
-  // One row per puzzle. ref_ms / cur_ms are the best (min) times for the baseline
-  // and the current code; `min` and `med` are the current/ref ratios on the min
-  // and median time; `guesses` is the search-size ratio; `status` is ok or which
-  // counters moved.
+  // One row per puzzle (or puzzle × orderSeed). ref_ms / cur_ms are the best
+  // (min) times for baseline and current; `min` and `med` are current/ref ratios;
+  // `guesses` is the search-size ratio; `status` is ok or which counters moved.
+  // Pairs where counters changed and either side hit the backtrack cap are
+  // excluded from pooled totals (a capped run with different work isn't comparable).
   const header = ['puzzle', 'ref_ms', 'cur_ms', 'min', 'med', 'guesses', 'status'];
   const tableRows = [];
   let changed = false, missing = false;
   let baseSum = 0, headSum = 0, baseMedSum = 0, headMedSum = 0, baseGuesses = 0, headGuesses = 0;
+  const comparable = [];
+  const excludedCapped = [];
+  const statusFlips = [];
   for (const [name, b] of base) {
     const h = head.get(name);
     if (!h) { tableRows.push([name, 'MISSING in current run']); missing = true; continue; }
     const eq = countersEqual(b.counters, h.counters);
     if (!eq) changed = true;
-    baseSum += b.ms; headSum += h.ms;
-    baseMedSum += b.median; headMedSum += h.median;
-    baseGuesses += b.counters.guesses; headGuesses += h.counters.guesses;
+    if (b.counters.status !== h.counters.status) {
+      statusFlips.push(`${name}: ${b.counters.status} -> ${h.counters.status}`);
+    }
+    const cappedMismatch = !eq && (b.counters.status === 'capped' || h.counters.status === 'capped');
+    if (cappedMismatch) {
+      excludedCapped.push(name);
+    } else {
+      baseSum += b.ms; headSum += h.ms;
+      baseMedSum += b.median; headMedSum += h.median;
+      baseGuesses += b.counters.guesses; headGuesses += h.counters.guesses;
+      comparable.push({ name, bMs: b.ms, hMs: h.ms, bMed: b.median, hMed: h.median });
+    }
+    const fmtRatio = (num, den) => (den > 0 ? (num / den).toFixed(3) : '-');
     tableRows.push([
       name, b.ms.toFixed(1), h.ms.toFixed(1),
-      (h.ms / b.ms).toFixed(3),
-      (h.median / b.median).toFixed(3),
+      fmtRatio(h.ms, b.ms),
+      fmtRatio(h.median, b.median),
       (h.counters.guesses / Math.max(1, b.counters.guesses)).toFixed(3),
       eq ? 'ok' : countersDiff(b.counters, h.counters),
     ]);
   }
-  // For multiple puzzles add a pooled row: times summed, ratios over those sums.
-  if (base.size > 1) {
+  // For multiple comparable puzzles add a pooled row: times summed, ratios over those sums.
+  if (base.size > 1 && comparable.length > 0) {
+    const label = excludedCapped.length
+      ? `comparable (${comparable.length}/${base.size})` : 'all puzzles';
     tableRows.push([
-      'all puzzles', baseSum.toFixed(1), headSum.toFixed(1),
-      (headSum / baseSum).toFixed(3),
-      (headMedSum / baseMedSum).toFixed(3),
+      label, baseSum.toFixed(1), headSum.toFixed(1),
+      baseSum > 0 ? (headSum / baseSum).toFixed(3) : '-',
+      baseMedSum > 0 ? (headMedSum / baseMedSum).toFixed(3) : '-',
       (headGuesses / Math.max(1, baseGuesses)).toFixed(3),
       changed ? 'COUNTERS CHANGED' : 'counters identical',
     ]);
@@ -296,6 +364,11 @@ const main = () => {
   if (missing) {
     console.error('\nFAIL: some puzzles were missing from the current run.');
     process.exit(1);
+  }
+
+  if (base.size > 1) {
+    const summary = renderSummary(comparable, excludedCapped, statusFlips);
+    if (summary) console.error('\n' + summary);
   }
 
   if (changed) {
@@ -309,6 +382,7 @@ const main = () => {
       'speedup. Pass --require-identical to treat any counter change as a failure.');
     return;
   }
+  if (baseSum <= 0) return;
   const speed = (ratio) => ratio < 1
     ? `${((1 - ratio) * 100).toFixed(1)}% faster`
     : `${((ratio - 1) * 100).toFixed(1)}% slower`;

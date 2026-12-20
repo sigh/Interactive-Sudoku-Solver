@@ -43,6 +43,10 @@
 //   --repeat <n>          Re-solve n times and report the best wall time as `ms`,
 //                         plus `median` and `max` columns showing the spread (node
 //                         counts are deterministic; only timing is noisy). Default 1.
+//   --order-seeds <0,1,..>
+//                         Test sensitivity to initial cell order by running each
+//                         puzzle under these deterministic shuffle seeds (0 = shipped
+//                         order). Orthogonal to --repeat; emits `orderSeed` in JSON.
 //   --solution-group <prefix[,prefix...]>
 //                         Also report each row's first solution read off these Var
 //                         groups (`groupSolution`), for an answer the main grid does
@@ -75,9 +79,8 @@
 
 import {
   resolvePuzzles, materializePuzzles, parseBacktrackLimit, parseSolutionLimit,
-  warnIfFirstSolution, runSolve, applyAblations, validateAblations, ABLATIONS,
-  extraCounters,
-  searchedFraction,
+  parseOrderSeeds, warnIfFirstSolution, runSolve, applyAblations, validateAblations,
+  ABLATIONS, extraCounters, searchedFraction,
 } from '../lib/solver_analysis.js';
 import { readFileSync } from 'node:fs';
 
@@ -86,8 +89,9 @@ const parseList = (value) => (value ?? '').split(',').map(v => v.trim()).filter(
 const parseArgs = (argv) => {
   const args = {
     maxBacktracksRaw: undefined, puzzles: ['Chaos Construction'], solutionsRaw: undefined,
-    ablate: [], compare: [], repeat: 1, help: false, listAblations: false, json: false,
-    requireSameSolutions: false, solutionGroup: null, projectAnswer: false,
+    orderSeedsRaw: undefined, ablate: [], compare: [], repeat: 1, help: false,
+    listAblations: false, json: false, requireSameSolutions: false,
+    solutionGroup: null, projectAnswer: false,
   };
   for (let i = 2; i < argv.length; i++) {
     const [key, inlineValue] = argv[i].split(/=(.*)/s);
@@ -99,6 +103,7 @@ const parseArgs = (argv) => {
       case '--max-backtracks': args.maxBacktracksRaw = next(); break;
       case '--solutions': args.solutionsRaw = next(); break;
       case '--repeat': args.repeat = Number(next()); break;
+      case '--order-seeds': args.orderSeedsRaw = next(); break;
       case '--puzzles': args.puzzles = parseList(next()); break;
       case '--input': args.puzzles = ['input:' + next()]; break;
       case '--input-file': args.puzzles = ['input:' + readFileSync(next(), 'utf8').trim()]; break;
@@ -126,6 +131,7 @@ const usage = () => console.log(
   `  --require-same-solutions   With --compare + --solutions all: fail unless solution\n` +
   `                             sets are identical on every puzzle (soundness gate).\n` +
   `  --repeat <n>               Re-solve n times; report best (ms), median and max (default 1).\n` +
+  `  --order-seeds <0,1,...>    Initial cell-order shuffle seeds (0 = shipped order).\n` +
   `  --solution-group <p,...>   Also report the first solution read off these Var groups.\n` +
   `  --project-answer          Count distinct answers, ignoring witness assignments; requires --solutions all.\n` +
   `  --json                     Emit JSON rows instead of TSV (machine-readable).\n` +
@@ -156,7 +162,7 @@ const bestOf = (repeat, fn) => {
 // baseline row and the ablation name otherwise, and `puzzle` stays the bare puzzle
 // name (the human table renders the variant as a name suffix; JSON consumers get
 // it as a field instead of re-parsing the name).
-const toRow = (r, variant, vsBase) => {
+const toRow = (r, variant, vsBase, orderSeed) => {
   const s = r.msStats ?? { min: r.elapsedMs, median: r.elapsedMs, max: r.elapsedMs };
   const row = {
     puzzle: r.name,
@@ -178,6 +184,7 @@ const toRow = (r, variant, vsBase) => {
     // selects its columns by name.
     solution: r.solution,
   };
+  if (orderSeed !== undefined) row.orderSeed = orderSeed;
   if (r.groupSolution !== undefined) row.groupSolution = r.groupSolution;
   if (r.solutionAssignments !== undefined) row.solutionAssignments = r.solutionAssignments;
   const extra = extraCounters(r.counters);
@@ -196,7 +203,8 @@ const LEFT_COLS = new Set([0, 1]);
 // `extraNames` are experiment-added counter names (union across rows) rendered
 // as additional numeric columns after the standard ones.
 const rowCells = (row, extraNames) => {
-  const puzzle = row.puzzle + (row.variant ? ` [-${row.variant}]` : '');
+  const orderTag = row.orderSeed !== undefined ? ` [order=${row.orderSeed}]` : '';
+  const puzzle = row.puzzle + orderTag + (row.variant ? ` [-${row.variant}]` : '');
   const cells = [puzzle, row.status, String(row.solutions), String(row.guesses),
     String(row.backtracks), String(row.nodesSearched), row.ms.toFixed(1),
     row.msMedian.toFixed(1), row.msMax.toFixed(1)];
@@ -232,17 +240,17 @@ const newCompareStats = () => ({
   baseGuesses: 0, ablatedGuesses: 0, baseMs: 0, ablatedMs: 0,
   better: 0, worse: 0, flat: 0,
   statusChanges: [], solutionMismatches: [], inconclusive: [],
-  movers: [],
+  movers: [], guessRatios: [], msRatios: [], msPairs: [],
   extras: new Map(),  // extra counter name -> { base, ablated } totals
 });
 
-const accumulateCompareStats = (s, base, ablated) => {
+const accumulateCompareStats = (s, base, ablated, label = base.name) => {
   s.pairs++;
   if (base.status !== ablated.status) {
-    s.statusChanges.push(`${base.name}: ${base.status} -> ${ablated.status}`);
+    s.statusChanges.push(`${label}: ${base.status} -> ${ablated.status}`);
   }
   if (base.capped || ablated.capped) {
-    s.inconclusive.push(base.name);
+    s.inconclusive.push(label);
     return;
   }
   s.completed++;
@@ -253,7 +261,10 @@ const accumulateCompareStats = (s, base, ablated) => {
 
   const delta = ablated.counters.guesses - base.counters.guesses;
   if (delta > 0) s.worse++; else if (delta < 0) s.better++; else s.flat++;
-  if (delta !== 0) s.movers.push({ name: base.name, delta });
+  if (delta !== 0) s.movers.push({ name: label, delta });
+  s.guessRatios.push(ablated.counters.guesses / Math.max(1, base.counters.guesses));
+  if (base.elapsedMs > 0) s.msRatios.push(ablated.elapsedMs / base.elapsedMs);
+  s.msPairs.push({ base: base.elapsedMs, ablated: ablated.elapsedMs });
 
   const baseExtra = extraCounters(base.counters);
   const ablatedExtra = extraCounters(ablated.counters);
@@ -269,13 +280,13 @@ const accumulateCompareStats = (s, base, ablated) => {
 
   if (base.counters.solutions !== ablated.counters.solutions) {
     s.solutionMismatches.push(
-      `${base.name}: ${base.counters.solutions} vs ${ablated.counters.solutions} solutions`);
+      `${label}: ${base.counters.solutions} vs ${ablated.counters.solutions} solutions`);
   } else if (base.solutionSet && ablated.solutionSet &&
     base.solutionSet.join('|') !== ablated.solutionSet.join('|')) {
-    s.solutionMismatches.push(`${base.name}: solution content differs`);
+    s.solutionMismatches.push(`${label}: solution content differs`);
   } else if (!base.solutionSet && base.solution !== ablated.solution &&
     base.counters.solutions === 1 && ablated.counters.solutions === 1) {
-    s.solutionMismatches.push(`${base.name}: solution content differs`);
+    s.solutionMismatches.push(`${label}: solution content differs`);
   }
 };
 
@@ -294,6 +305,21 @@ const renderCompareSummary = (name, s) => {
   lines.push(
     `total ms:      base=${s.baseMs.toFixed(1)} ablated=${s.ablatedMs.toFixed(1)}` +
     ` vs-base=${ratio(s.ablatedMs, s.baseMs)}`);
+  if (s.completed >= 2) {
+    const medG = median([...s.guessRatios].sort((a, b) => a - b));
+    const medM = s.msRatios.length ? median([...s.msRatios].sort((a, b) => a - b)) : null;
+    lines.push(
+      `median vs-base: guesses=${medG.toFixed(2)}` +
+      (medM !== null ? ` ms=${medM.toFixed(2)}` : ''));
+  }
+  if (s.completed >= 5) {
+    const trimmed = [...s.msPairs]
+      .sort((a, b) => Math.abs(b.ablated - b.base) - Math.abs(a.ablated - a.base))
+      .slice(2);
+    const tBase = trimmed.reduce((sum, p) => sum + p.base, 0);
+    const tAbl = trimmed.reduce((sum, p) => sum + p.ablated, 0);
+    lines.push(`excl. top 2 ms movers: vs-base=${ratio(tAbl, tBase)}`);
+  }
   lines.push(`ablated guesses: worse on ${s.worse}, better on ${s.better}, flat on ${s.flat}`);
   for (const [key, t] of [...s.extras].sort(([a], [b]) => a.localeCompare(b))) {
     lines.push(`extra ${key}: base=${t.base} ablated=${t.ablated}`);
@@ -319,6 +345,8 @@ const main = async () => {
 
   const maxBacktracks = parseBacktrackLimit(args.maxBacktracksRaw);
   const maxSolutions = parseSolutionLimit(args.solutionsRaw);
+  const orderSeeds = parseOrderSeeds(args.orderSeedsRaw);
+  const showOrder = orderSeeds.length > 1 || orderSeeds[0] !== 0;
   warnIfFirstSolution(maxSolutions);
   validateAblations([...args.ablate, ...args.compare]);
   if (args.requireSameSolutions) {
@@ -346,22 +374,32 @@ const main = async () => {
 
   if (args.compare.length) {
     for (const puzzle of puzzles) {
-      const base = bestOf(repeat, () => runSolve(puzzle, budgets));
-      emit(toRow(base, null, '1.00'));
-      for (const name of args.compare) {
-        const restore = applyAblations([name]);
-        try {
-          const ablated = bestOf(repeat, () => runSolve(puzzle, budgets));
-          const ratio = (ablated.counters.guesses / Math.max(1, base.counters.guesses)).toFixed(2);
-          emit(toRow(ablated, name, ratio));
-          accumulateCompareStats(compareStats.get(name), base, ablated);
-        } finally { restore(); }
+      for (const orderSeed of orderSeeds) {
+        const seedArg = showOrder ? orderSeed : undefined;
+        const label = showOrder ? `${puzzle.name} [order=${orderSeed}]` : puzzle.name;
+        const base = bestOf(repeat, () => runSolve(puzzle, { ...budgets, orderSeed }));
+        emit(toRow(base, null, '1.00', seedArg));
+        for (const name of args.compare) {
+          const restore = applyAblations([name]);
+          try {
+            const ablated = bestOf(repeat, () => runSolve(puzzle, { ...budgets, orderSeed }));
+            const ratio = (ablated.counters.guesses / Math.max(1, base.counters.guesses)).toFixed(2);
+            emit(toRow(ablated, name, ratio, seedArg));
+            accumulateCompareStats(compareStats.get(name), base, ablated, label);
+          } finally { restore(); }
+        }
       }
     }
   } else {
     const restore = args.ablate.length ? applyAblations(args.ablate) : null;
     try {
-      for (const puzzle of puzzles) emit(toRow(bestOf(repeat, () => runSolve(puzzle, budgets))));
+      for (const puzzle of puzzles) {
+        for (const orderSeed of orderSeeds) {
+          const seedArg = showOrder ? orderSeed : undefined;
+          emit(toRow(bestOf(repeat, () => runSolve(puzzle, { ...budgets, orderSeed })),
+            undefined, undefined, seedArg));
+        }
+      }
     } finally { restore?.(); }
   }
 

@@ -18,10 +18,13 @@ import { main as hotspotsMain } from '../../tools/debug/search_hotspots.js';
 import { main as trueCandidateProfileMain } from '../../tools/debug/true_candidate_profile.js';
 import { main as traceMain } from '../../tools/debug/decision_trace.js';
 import { main as sandboxMain } from '../../tools/debug/run_sandbox.js';
+import { main as minimizeMain, ddmin } from '../../tools/debug/minimize.js';
 import {
   injectSolutionGivens, injectSolutionGivensForGroup,
 } from '../../tools/lib/puzzle_runner.js';
-import { runSolve, resolvePuzzles, materializePuzzles } from '../../tools/lib/solver_analysis.js';
+import {
+  runSolve, resolvePuzzles, materializePuzzles, parseOrderSeeds, shuffleCellOrder,
+} from '../../tools/lib/solver_analysis.js';
 import { runAsCli } from '../../tools/lib/cli_entry.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -490,6 +493,70 @@ await runTest('resolvePuzzles + materializePuzzles support file: (.iss, .js, .js
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+await runTest('parseOrderSeeds and shuffleCellOrder are deterministic and preserve solutions', () => {
+  assert.deepEqual(parseOrderSeeds(undefined), [0]);
+  assert.deepEqual(parseOrderSeeds('0, 1, 7'), [0, 1, 7]);
+  assert.throws(() => parseOrderSeeds(''), /invalid --order-seeds/);
+  assert.throws(() => parseOrderSeeds('-1'), /invalid --order-seeds/);
+  assert.throws(() => parseOrderSeeds('1.5'), /invalid --order-seeds/);
+
+  const base = Uint16Array.from({ length: 16 }, (_, i) => i);
+  const unchanged = base.slice();
+  shuffleCellOrder(unchanged, 0);
+  assert.deepEqual(unchanged, base, 'seed 0 must preserve shipped order');
+
+  const a = base.slice();
+  const b = base.slice();
+  shuffleCellOrder(a, 1);
+  shuffleCellOrder(b, 1);
+  assert.deepEqual(a, b, 'same seed must produce identical permutation');
+  assert.notDeepEqual(a, base, 'non-zero seed should permute order');
+  assert.deepEqual([...a].sort((x, y) => x - y), [...base], 'must remain a bijection');
+
+  const [puzzle] = resolvePuzzles([PUZZLE]);
+  const r0 = runSolve(puzzle, { maxBacktracks: 5000, maxSolutions: 2, orderSeed: 0 });
+  const r1 = runSolve(puzzle, { maxBacktracks: 5000, maxSolutions: 2, orderSeed: 1 });
+  assert.equal(r0.status, 'unique');
+  assert.equal(r1.status, 'unique');
+  assert.equal(r1.solution, r0.solution);
+});
+
+await runTest('minimize.js reduces failing puzzles via ddmin', async () => {
+  // Direct ddmin unit check: subset must contain both 3 and 7.
+  assert.deepEqual(
+    ddmin([1, 2, 3, 4, 5, 6, 7, 8], (s) => s.includes(3) && s.includes(7)),
+    [3, 7]);
+  assert.deepEqual(ddmin([1, 2, 3], () => true), []);
+
+  // --rejects-solution isolates the single offending Thermo.
+  const rej = await capture(() => minimizeMain(argv(
+    'minimize.js', '--rejects-solution', '1234341221434321',
+    '--input', '.Shape~4x4.~R1C1_1~R1C2_2.Thermo~R1C1~R1C2.Cage~7~R3C1~R3C2.Thermo~R4C1~R4C2')));
+  assert.equal(rej.thrown, null, rej.thrown?.message);
+  assert.equal(rej.stdout.trim(), '.Shape~4x4.Thermo~R4C1~R4C2');
+  assert.match(rej.stderr, /Minimized .* 5 -> 1 constraint/);
+
+  // --no-solution isolates a contradictory pair of constraints.
+  const nosol = await capture(() => minimizeMain(argv(
+    'minimize.js', '--no-solution', '--max-backtracks', '100',
+    '--input', '.Shape~4x4.~R1C1_1~R1C2_2.Thermo~R3C1~R3C2.Cage~10~R1C1~R1C2')));
+  assert.equal(nosol.thrown, null, nosol.thrown?.message);
+  assert.equal(nosol.stdout.trim(), '.Shape~4x4.Cage~10~R1C1~R1C2');
+
+  // --throws isolates the constraint causing an exception matching regex.
+  const thr = await capture(() => minimizeMain(argv(
+    'minimize.js', '--throws', 'adjacent',
+    '--input', '.Shape~4x4.~R1C1_1.Thermo~R1C1~R1C2.GreaterThan~R1C1~R4C4')));
+  assert.equal(thr.thrown, null, thr.thrown?.message);
+  assert.equal(thr.stdout.trim(), '.Shape~4x4.GreaterThan~R1C1~R4C4');
+
+  // Non-reproducing initial puzzle fails loudly.
+  const ok = await capture(() => minimizeMain(argv(
+    'minimize.js', '--rejects-solution', '1234341221434321',
+    '--input', '.Shape~4x4.Thermo~R1C1~R1C2')));
+  assert.match(ok.thrown?.message ?? '', /does not reproduce/);
 });
 
 logSuiteComplete('Debug tools smoke');

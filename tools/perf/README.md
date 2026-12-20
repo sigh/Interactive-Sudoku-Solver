@@ -10,7 +10,7 @@ methodology — what to measure and the traps to avoid — is at the end.
 | --- | --- |
 | `node tools/perf/benchmark_puzzles.js` | Run puzzles and report search counters (solutions, guesses, backtracks, nodes, wall time). The "did my change move the search / how hard is this" tool, with built-in ablation A/B. `--json` emits the same rows as a machine-readable array. |
 | `node tools/perf/bench_vs_ref.js` | A/B the working tree against a baseline git revision (the cross-revision comparison the in-process ablation A/B can't do). Reports per puzzle the wall-time delta and any change in search counters. Add `--require-identical` to make it a behaviour-preserving gate that fails if any counter moved (a pure refactor); omit it when the counter change is intentional and you just want to see how search and time moved. |
-| `node tools/perf/profile.js` | Per-method profile of one handler during a solve (call counts, false-returns, time). Find where a handler spends time and which rules fire. |
+| `node tools/perf/profile.js` | Per-method timing profile of one handler (or `--handler all`), plus opt-in untimed `--yield` (domain changes, candidates removed, storage changes, yield%) and `--instances` breakdown. |
 | `node tools/perf/estimator_lab.js` | Compare research solution-count *estimators* (Knuth sampling variants: lookahead, importance sampling, fixed-depth exact tails, prefix trees, budgeted DFS) against puzzles with exactly known counts: bias, spread, hit rate, tail share, and `cost10%ms` (wall time to a 10% standard error; unreliable on heavy tails, treat as indicative). Reporting only — its corpus is not representative and must not be used to choose constants; the production estimator's correctness is pinned by the exhaustive test in `tests/solver/engine.test.js` (see `js/solver/ESTIMATION.md`). Strategies live in `tools/lib/estimator_strategies.js`. |
 | `node tools/perf/run_legacy_benchmarks.js` (`npm run bench`) | The legacy micro/registered benchmark runner — discovers and runs `*.bench.js` files (lookup tables, bitset ops, etc.). Not for full-solve analysis. |
 
@@ -50,9 +50,11 @@ node tools/perf/benchmark_puzzles.js --max-backtracks 50000 --puzzles "ladder:Ki
 node tools/perf/benchmark_puzzles.js --max-backtracks none --puzzles "Chaos Construction: killer" \
     --compare chaos-hidden-singles
 
-# Where does a handler spend time on this puzzle (or across all active handlers)?
+# Where does a handler spend time (or actually prune candidates)?
 node tools/perf/profile.js --max-backtracks 50000 --handler all --puzzles "Killer sudoku"
 node tools/perf/profile.js --max-backtracks 50000 --handler Sum --puzzles "Killer sudoku"
+node tools/perf/profile.js --max-backtracks 50000 --yield --puzzles "Chaos Construction: killer"
+node tools/perf/profile.js --max-backtracks 50000 --yield --handler Sum --instances --puzzles "Chaos Construction: killer"
 
 # A whole collections.js set (e.g. the sum-heavy TAREK_ALL killers, all 42),
 # best-of-3 timing per puzzle.
@@ -60,6 +62,10 @@ node tools/perf/benchmark_puzzles.js --max-backtracks none --puzzles TAREK_ALL -
 
 # A raw constraint string instead of a named puzzle.
 node tools/perf/benchmark_puzzles.js --max-backtracks none --input ".Cage~10~R1C1~R1C2~R1C3"
+
+# Check search-order sensitivity across shuffled initial cell orders (0 = shipped).
+node tools/perf/benchmark_puzzles.js --max-backtracks none --puzzles "Chaos Construction: killer" \
+    --order-seeds 0,1,2,3 --compare chaos-hidden-singles
 
 # Pin the baseline before editing; keep this SHA throughout the experiment.
 benchmark_ref=$(git rev-parse HEAD)
@@ -74,11 +80,13 @@ node tools/perf/bench_vs_ref.js --ref "$benchmark_ref" --require-identical \
 **Two kinds of A/B, two tools.** `benchmark_puzzles --compare/--ablate` toggles a
 feature *within one build* (it patches a prototype at runtime) — use it to ask
 "is this optimization reducing search?", where the node count is *expected* to
-move. Under `--compare` it appends a per-ablation summary block: total
-guess/wall-time ratios over the pairs where both sides completed,
-better/worse/flat counts, any status change (a `capped <-> unique` flip is often
-the most important single result), any solution mismatch, and the top guess
-movers. Add `--require-same-solutions` (with `--solutions all`) as the soundness
+move. Under `--compare` it appends a per-ablation summary block: total and median
+guess/wall-time ratios over the pairs where both sides completed, leave-2-out
+wall-time sensitivity (when ≥ 5 pairs complete), better/worse/flat counts, any
+status change (a `capped <-> unique` flip is often the most important single
+result), any solution mismatch, and the top guess movers. Add `--order-seeds 0,1,...`
+to test across deterministic initial `cellOrder` shuffles. Add
+`--require-same-solutions` (with `--solutions all`) as the soundness
 gate for a new mechanism: it byte-compares the full solution sets of baseline
 and ablation on every puzzle and exits non-zero on any difference — a capped run
 also fails it, as inconclusive.
@@ -96,7 +104,10 @@ without touching the tools. `bench_vs_ref` compares *two git revisions in separa
 default it reports both how the counters moved and the wall-time delta; add
 `--require-identical` for a pure refactor where the counters must **not** move (it
 then fails on any change). When counters change intentionally the wall-time ratio
-compares different work, so read total ms as the end-to-end number. It consumes
+compares different work, so read total ms as the end-to-end number; pairs where
+counters moved and either side hit `capped` are excluded from pooled totals, and
+multi-puzzle runs also report median per-puzzle ratio, faster/slower/flat counts,
+worst regressions, and leave-2-out totals. It consumes
 `benchmark_puzzles --json` (falling back to TSV for an older `--ref`) and needs
 the baseline revision to contain the benchmark harness.
 

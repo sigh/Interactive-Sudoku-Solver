@@ -13,6 +13,7 @@ causes.
 | --- | --- |
 | `node tools/debug/solve.js` | Run a puzzle and display solution content: digit grid plus all var-cell groups (e.g. Chaos region labels). |
 | `node tools/debug/verify_solution.js` | Check whether an encoding **accepts** a known solution (injects it as givens): prints `ACCEPTED`/`REJECTED` with a matching exit code. The bounded yes/no counterpart to `solve.js`. |
+| `node tools/debug/minimize.js` | Delta-debug (`ddmin`) a failing puzzle down to a 1-minimal constraint string preserving `--rejects-solution`, `--no-solution`, or `--throws`. Prints only the reduced string on stdout for piping. |
 | `node tools/debug/step_analysis.js` | Walk the search step by step. Explain why a branch was chosen, show pencilmarks/var-cell candidates, the per-step propagation log (what each handler pruned + the refuter), and where an ablation makes the branching diverge. |
 | `node tools/debug/search_hotspots.js` | Where the search concentrates over a (bounded) solve: the conflict heatmap, the cells re-guessed most (churn), the branch-factor shape (grid vs var, MRV gap), and the propagation yield (how often guesses eliminate nothing — branching into the void). The headless view of the debug UI's heatmap. |
 | `node tools/debug/true_candidate_profile.js` | Profile the actual **All possibilities** search in a short, bounded window: candidate-support discovery, time spent after the last discovery, handler/constraint cost, and branch hotspots. |
@@ -121,8 +122,9 @@ concrete, 0-guess reproduction:
    rejects a known-good assignment. If it does, the bug is in a constraint, not
    the grid.
 
-2. Remove constraints from the input one block at a time until the rejection
-   disappears. The last removed block contains the culprit.
+2. Run `debug/minimize.js --rejects-solution <digits> --input-file puzzle.iss`
+   to automatically delta-debug the input to the minimal subset of constraints
+   that still rejects the assignment (or remove constraints manually).
 
 3. Add digit givens (`.~RrCc_v` appended to the constraint string) to reduce
    the guess count while keeping the rejection. Stop when `guesses=0` — you

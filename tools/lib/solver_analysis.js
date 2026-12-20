@@ -46,6 +46,7 @@ const { PUZZLE_INDEX, resolvePuzzleConfig } = await import('../../data/example_p
 const { SudokuParser, toShortSolution } = await import('../../js/sudoku_parser.js' + self.VERSION_PARAM);
 const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
 const { LookupTables } = await import('../../js/solver/lookup_tables.js' + self.VERSION_PARAM);
+const { RandomIntGenerator, shuffleArray } = await import('../../js/util.js' + self.VERSION_PARAM);
 
 // --- Extensions (pluggable) ---------------------------------------------------
 //
@@ -271,6 +272,30 @@ export const warnIfFirstSolution = (maxSolutions) => {
   }
 };
 
+// Parse comma-separated non-negative integer seeds for initial cell-order
+// shuffles (`0` = shipped order). Defaults to [0] when omitted.
+export const parseOrderSeeds = (raw) => {
+  if (raw === undefined) return [0];
+  const parts = String(raw).split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length) {
+    throw new Error('invalid --order-seeds: expected comma-separated non-negative integers (e.g. 0,1,2,3)');
+  }
+  return parts.map((p) => {
+    const n = Number(p);
+    if (!Number.isInteger(n) || n < 0) {
+      throw new Error(`invalid --order-seeds value: ${p} (expected a non-negative integer)`);
+    }
+    return n >>> 0;
+  });
+};
+
+// Deterministic Fisher-Yates shuffle of `cellOrder` in place.
+// Seed 0 is a no-op so it always represents the solver's shipped order.
+export const shuffleCellOrder = (cellOrder, seed) => {
+  if (!seed) return;
+  shuffleArray(cellOrder, new RandomIntGenerator(seed));
+};
+
 // --- Running a single solve ---------------------------------------------------
 
 // 'capped' is an *incomplete* proof (hit the backtrack cap) — never read it as a
@@ -310,7 +335,7 @@ const solutionString = (grid, geometry) => {
 // With `solutionGroup` (Var group prefixes), the result also gains `groupSolution`:
 // the first solution read off those groups, for an answer the main grid does not
 // hold (#2121).
-export const runSolve = (puzzle, { maxBacktracks, maxSolutions, collectSolutions, solutionGroup, projectAnswer = false }, onSolver) => {
+export const runSolve = (puzzle, { maxBacktracks, maxSolutions, collectSolutions, solutionGroup, projectAnswer = false, orderSeed = 0 }, onSolver) => {
   // Witness assignments are existential only when the caller explicitly opts
   // in. Exhaust the original search: a prefix cannot prove projected uniqueness.
   if (projectAnswer && maxSolutions !== 0) {
@@ -329,6 +354,9 @@ export const runSolve = (puzzle, { maxBacktracks, maxSolutions, collectSolutions
   const resolved = SudokuBuilder.resolveConstraint(constraint);
   const solver = SudokuBuilder.build(resolved);
   const internal = solver._internalSolver;
+  if (orderSeed) {
+    shuffleCellOrder(internal._candidateSelector.getCellOrder(), orderSeed);
+  }
   const cleanup = onSolver?.(solver);
 
   const mode = {};

@@ -8,7 +8,7 @@ ensureGlobalEnvironment({ needWindow: true, documentValue: makeFakeDocument() })
 
 // A browser URL and history: pushState changes the URL, as in a browser.
 const pushes = [];
-globalThis.location = { href: '' };
+globalThis.location = { href: '', search: '' };
 globalThis.history = {
   pushState: (_state, _title, url) => {
     pushes.push(url);
