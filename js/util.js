@@ -339,14 +339,23 @@ export const dynamicCSSFileLoader = makeDynamicLoader((path) => {
 });
 
 export const memoize = (f, keyFunc = null) => {
+  const MAX_SIZE = 256;
   const map = new Map();
   return (...args) => {
     const key = keyFunc ? keyFunc(...args) :
       (args.length <= 1 ? args[0] : JSON.stringify(args));
 
-    if (map.has(key)) return map.get(key);
+    if (map.has(key)) {
+      const value = map.get(key);
+      map.delete(key);
+      map.set(key, value);
+      return value;
+    }
 
     const result = f(...args);
+    if (map.size >= MAX_SIZE) {
+      map.delete(map.keys().next().value);
+    }
     map.set(key, result);
     return result;
   };

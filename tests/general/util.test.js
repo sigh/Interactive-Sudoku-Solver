@@ -327,6 +327,29 @@ await runTest('memoize should cache multiple argument results', () => {
   assert.equal(callCount, 1);
 });
 
+await runTest('memoize should evict least-recently-used entry past its size limit', () => {
+  const calls = [];
+  const fn = memoize((x) => {
+    calls.push(x);
+    return x === 'u' ? undefined : x * 10;
+  });
+
+  // Fill 256 entries, then touch 0 so 1 becomes least-recently-used.
+  for (let i = 0; i < 256; i++) assert.equal(fn(i), i * 10);
+  assert.equal(fn(0), 0);
+  assert.equal(calls.length, 256);
+
+  // Inserting a 257th entry evicts 1, keeping 0.
+  assert.equal(fn('u'), undefined);
+  assert.equal(fn('u'), undefined);
+  assert.equal(fn(0), 0);
+  assert.equal(calls.length, 257);
+
+  // 1 must be recomputed.
+  assert.equal(fn(1), 10);
+  assert.equal(calls.length, 258);
+});
+
 // ============================================================================
 // isIterable
 // ============================================================================
