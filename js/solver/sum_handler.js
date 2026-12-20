@@ -16,6 +16,15 @@ const GROUP_HAS_ABS_UNIT_COEFF = 1 << 14;
 const GROUP_HAS_NEGATIVE_COEFF = -1 << 15;
 const COEFF_GROUP_MASK = (1 << 8) - 1;
 
+const gcd = (a, b) => {
+  while (b) {
+    const rem = a % b;
+    a = b;
+    b = rem;
+  }
+  return a;
+};
+
 const makeExclusionGroupId = (coeffGroupIndex, exclusionGroupIndex, coeff) => {
   let exclusionGroupId = coeffGroupIndex | (exclusionGroupIndex << 8);
   if (coeff === 1) exclusionGroupId |= GROUP_HAS_UNIT_COEFF;
@@ -78,6 +87,7 @@ export class Sum extends SudokuConstraintHandler {
   }
 
   constructor(cells, sum, coeffs) {
+    let rawSum = +sum;
     let coeffGroups;
 
     if (!coeffs && cells.length) {
@@ -130,10 +140,24 @@ export class Sum extends SudokuConstraintHandler {
       // Sort groups (largest |coeff| first) for consistent dedupId and pruning.
       coeffGroups.sort(
         (a, b) => Math.abs(b.coeff) - Math.abs(a.coeff) || b.coeff - a.coeff);
+
+      // Divide out any common factor > 1 across coefficients. This puts scaled
+      // equations in canonical form (unlocking unit-coefficient paths) and
+      // makes indivisible targets non-integer so initialize() rejects them.
+      if (coeffGroups.length) {
+        let divisor = Math.abs(coeffGroups.at(-1).coeff);
+        for (let i = coeffGroups.length - 2; i >= 0 && divisor > 1; i--) {
+          divisor = gcd(divisor, Math.abs(coeffGroups[i].coeff));
+        }
+        if (divisor > 1) {
+          rawSum /= divisor;
+          for (const g of coeffGroups) g.coeff /= divisor;
+        }
+      }
     }
 
     super(cells);
-    this._rawSum = +sum;
+    this._rawSum = rawSum;
     this._coeffGroups = coeffGroups;
   }
 

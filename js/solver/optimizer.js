@@ -573,7 +573,7 @@ export class SudokuConstraintOptimizer {
 
     // Set-based deductions require each cell to contribute exactly once.
     const unitSumHandlers = allSumHandlers.filter(
-      h => h.onlyUnitCoeffs() && h.cells.length > 0);
+      h => h.onlyUnitCoeffs() && h.cells.length > 0 && Number.isInteger(h.sum()));
 
     const filteredSumHandlers =
       this._findNonOverlappingSubset(unitSumHandlers, handlerSet);

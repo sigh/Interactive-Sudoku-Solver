@@ -21,6 +21,8 @@ const cases = [
   { name: 'two weighted cells after normalization', cells: [0, 0, 1], total: 7 },
   { name: 'cancelled equality', cells: [0, 0], coeffs: [1, -1], total: 0 },
   { name: 'contradictory cancelled equality', cells: [0, 0], coeffs: [1, -1], total: 1 },
+  { name: 'scaled common factor', cells: [0, 1, 2], coeffs: [2, 2, 2], total: 12 },
+  { name: 'indivisible common factor', cells: [0, 1, 2], coeffs: [2, 2, 2], total: 13 },
 ];
 
 for (const offset of [0, -1]) {
@@ -46,7 +48,8 @@ for (const offset of [0, -1]) {
       const expected = classicSolutions.filter(solution =>
         test.cells.reduce((sum, cell, i) =>
           sum + coeffs[i] * Number(solution[cell]), 0) === total);
-      if (test.name !== 'contradictory cancelled equality') {
+      if (test.name !== 'contradictory cancelled equality' &&
+        test.name !== 'indivisible common factor') {
         assert.ok(expected.length > 0);
       } else {
         assert.equal(expected.length, 0);

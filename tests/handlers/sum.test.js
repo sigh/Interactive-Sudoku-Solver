@@ -913,4 +913,40 @@ await runTest('Sum rejects pure cage when an unfixed cell only has fixed cage va
   assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
 });
 
+await runTest('Sum normalizes coefficients and target sum by their GCD', () => {
+  const scaled = new Sum([0, 1, 2], 12, [2, 2, 2]);
+  const unit = new Sum([0, 1, 2], 6);
+  assert.equal(scaled.sum(), 6);
+  assert.deepEqual(scaled.coefficients(), [1, 1, 1]);
+  assert.equal(scaled.onlyUnitCoeffs(), true);
+  assert.equal(scaled.dedupId(), unit.dedupId());
+
+  // Mixed signs, negative coefficients, duplicate cells, and coprime weights.
+  const mixed = new Sum([0, 1, 2], 10, [4, 2, -2]);
+  assert.equal(mixed.sum(), 5);
+  assert.deepEqual(mixed.coefficients(), [2, 1, -1]);
+
+  const neg = new Sum([0, 1], -10, [-4, -2]);
+  assert.equal(neg.sum(), -5);
+  assert.deepEqual(neg.coefficients(), [-2, -1]);
+
+  const duped = new Sum([0, 0, 1, 1], 10);
+  assert.equal(duped.sum(), 5);
+  assert.deepEqual(duped.coefficients(), [1, 1]);
+
+  const coprime = new Sum([0, 1, 2], 31, [6, 10, 15]);
+  assert.equal(coprime.sum(), 31);
+  assert.deepEqual(coprime.coefficients(), [6, 10, 15]);
+});
+
+await runTest('Sum rejects indivisible common-factor targets during initialize (1-based and 0-based)', () => {
+  for (const offset of [0, -1]) {
+    const context = new GridTestContext({ gridSize: [1, 7], numValues: 9, valueOffset: offset });
+    const handler = new Sum(context.cells(7), 71, [2, 2, 2, 2, 2, 2, 2]);
+    assert.equal(context.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: 7 }),
+    }), false);
+  }
+});
+
 logSuiteComplete('Sum handler');

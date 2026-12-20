@@ -25,7 +25,9 @@ A `Sum` handler enforces one linear equation over the cells' values:
 
 The coefficients are integers with `|coeff| ≤ 100`; cells with coefficient zero,
 and duplicate cells (whose coefficients are combined), are removed at
-construction. The familiar special cases are:
+construction, and any common factor `d > 1` across the remaining coefficients is
+divided out of both coefficients and `sum` (making indivisible targets
+non-integer so `initialize` rejects them immediately). The familiar special cases are:
 
 - a **killer cage** — every coefficient is `+1` and all cells are mutually
   exclusive (must be distinct), so the cage is "these `k` distinct values sum to
