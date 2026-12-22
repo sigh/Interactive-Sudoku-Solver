@@ -271,9 +271,29 @@ await runTest('StateHistoryDisplay compresses bursts after a long gap', () => {
   assert.equal(history._states.at(-1).timeMs, 100.39);
 });
 
+const makeFakeChart = (ctx, config) => {
+  ctx.offsetParent = {};
+  const chart = {
+    canvas: ctx,
+    data: config.data,
+    updates: 0,
+    renders: 0,
+    hoverLookups: 0,
+    activeCalls: [],
+    tooltipCalls: [],
+    tooltip: { setActiveElements(els) { chart.tooltipCalls.push(els); } },
+    getElementsAtEventForMode() { chart.hoverLookups++; return [{ index: 0 }]; },
+    setActiveElements(els) { chart.activeCalls.push(els); },
+    render() { chart.renders++; },
+    update() { chart.updates++; },
+  };
+  return chart;
+};
+
 const withStatsDom = async (createChart, fn) => {
   const origDocument = globalThis.document;
   const origChart = globalThis.Chart;
+  storage.delete('show-stats-charts-input');
   const doc = makeFakeDocument();
   const toggle = doc.createElement('input');
   toggle.id = 'show-stats-charts-input';
@@ -291,33 +311,252 @@ const withStatsDom = async (createChart, fn) => {
     constructor(ctx, config) { return createChart(ctx, config); }
     static Ticks = { formatters: { numeric: (v) => String(v) } };
   };
+  const opened = [];
+  const closed = [];
+  let onClose = null;
+  const drawer = {
+    openTab(id) { opened.push(id); },
+    closeTab(id) { closed.push(id); },
+    onTabClose(_id, cb) { onClose = cb; },
+    opened,
+    closed,
+    closeFromDrawer() { onClose?.(); },
+  };
   try {
-    const history = new StateHistoryDisplay({
-      openTab() { }, closeTab() { }, onTabClose() { },
-    });
-    await fn({ history, toggle, loadingNotice, lazyBody });
+    const history = new StateHistoryDisplay(drawer);
+    await fn({ history, toggle, drawer, loadingNotice, lazyBody });
   } finally {
     globalThis.Chart = origChart;
     globalThis.document = origDocument;
   }
 };
 
+await runTest('StateHistoryDisplay maps state fields and defaults missing estimates', () => {
+  const history = new StateHistoryDisplay({
+    openTab() { }, closeTab() { }, onTabClose() { },
+  });
+
+  history.add(makeState({
+    timeMs: 2500,
+    counters: {
+      guesses: 12, solutions: 3, progressRatio: 0.25, branchesIgnored: 0.1,
+    },
+  }));
+  history.add(makeState({
+    timeMs: 5000,
+    counters: {
+      guesses: 20, solutions: 4, progressRatio: 0.5, branchesIgnored: 0,
+    },
+    estimate: { solutions: 150, samples: 8, exact: false },
+  }));
+
+  assert.deepEqual(history._states, [
+    {
+      timeMs: 2.5,
+      guesses: 12,
+      searchedPercentage: 25,
+      skippedPercentage: 10,
+      solutions: 3,
+      estimatedSolutions: 0,
+      estimationSamples: 0,
+    },
+    {
+      timeMs: 5,
+      guesses: 20,
+      searchedPercentage: 50,
+      skippedPercentage: 0,
+      solutions: 4,
+      estimatedSolutions: 150,
+      estimationSamples: 8,
+    },
+  ]);
+});
+
+await runTest('StateHistoryDisplay compresses uniformly, throttles in place, and clears in place', () => {
+  const history = new StateHistoryDisplay({
+    openTab() { }, closeTab() { }, onTabClose() { },
+  });
+  const statesRef = history._states;
+  history.MAX_NUM_STATES = 20;
+
+  // 21 states from t=0..20s trigger compression (targetCount = 10, deltaT = 2).
+  for (let i = 0; i <= 20; i++) {
+    history.add(makeState({ timeMs: i * 1000, counters: { guesses: i } }));
+  }
+  assert.ok(history._states.length <= history.MAX_NUM_STATES / 2 + 2);
+  assert.equal(history._states[0].timeMs, 0);
+  assert.equal(history._states.at(-1).timeMs, 20);
+
+  // Before nextT (22s), updates overwrite the last point in place.
+  const compressedLen = history._states.length;
+  history.add(makeState({ timeMs: 21_000, counters: { guesses: 99 } }));
+  assert.equal(history._states.length, compressedLen);
+  assert.equal(history._states.at(-1).timeMs, 21);
+  assert.equal(history._states.at(-1).guesses, 99);
+
+  // At/after nextT (22s), a new point is appended.
+  history.add(makeState({ timeMs: 22_000, counters: { guesses: 100 } }));
+  assert.equal(history._states.length, compressedLen + 1);
+  assert.equal(history._states.at(-1).timeMs, 22);
+
+  // clear() keeps the same array instance and resets throttling.
+  history.clear();
+  assert.equal(history._states, statesRef);
+  assert.equal(history._states.length, 0);
+  history.add(makeState({ timeMs: 100 }));
+  history.add(makeState({ timeMs: 200 }));
+  assert.equal(history._states.length, 2);
+});
+
+await runTest('StateHistoryDisplay setEstimateMode toggles chart containers before and after init', async () => {
+  const charts = [];
+  await withStatsDom((ctx, config) => {
+    const chart = makeFakeChart(ctx, config);
+    charts.push(chart);
+    return chart;
+  }, async ({ history, toggle }) => {
+    const displayFor = (label) => charts
+      .find(c => c.data.datasets[0].label === label)
+      .canvas.parentNode.parentNode.style.display;
+
+    // Mode set before init is applied once charts are created.
+    history.setEstimateMode(true);
+    toggle.checked = true;
+    await toggle.onchange();
+    runFrames();
+
+    assert.equal(displayFor('estimatedSolutions'), 'block');
+    assert.equal(displayFor('solutions'), 'none');
+    assert.equal(displayFor('searchedPercentage'), 'none');
+    assert.equal(displayFor('guesses'), '');
+
+    history.setEstimateMode(false);
+    assert.equal(displayFor('estimatedSolutions'), 'none');
+    assert.equal(displayFor('solutions'), 'block');
+    assert.equal(displayFor('searchedPercentage'), 'block');
+    assert.equal(displayFor('guesses'), '');
+  });
+});
+
+await runTestCases('StateHistoryDisplay._formatTooltipLabel formats values by magnitude', [
+  ['zero', 'solutions', 0, 'solutions: 0'],
+  ['plain integer', 'guesses', 42, 'guesses: 42'],
+  ['lower boundary', 'x', 0.001, `x: ${(0.001).toLocaleString()}`],
+  ['upper boundary', 'x', 1e6, `x: ${(1e6).toLocaleString()}`],
+  ['very small positive', 'x', 0.0001, 'x: 1.000e-4'],
+  ['very large', 'x', 2e6, 'x: 2.000e+6'],
+  ['missing label', '', 7, ': 7'],
+], (label, value, expected) => {
+  assert.equal(
+    StateHistoryDisplay._formatTooltipLabel({
+      dataset: { label },
+      parsed: { y: value },
+    }),
+    expected);
+});
+
+await runTest('StateHistoryDisplay synchronizes tooltips across visible charts only', async () => {
+  const charts = [];
+  await withStatsDom((ctx, config) => {
+    const chart = makeFakeChart(ctx, config);
+    charts.push(chart);
+    return chart;
+  }, async ({ history, toggle }) => {
+    toggle.checked = true;
+    await toggle.onchange();
+    runFrames();
+
+    // Hide the estimatedSolutions chart (second chart).
+    const hiddenChart = charts.find(c => c.data.datasets[0].label === 'estimatedSolutions');
+    hiddenChart.canvas.offsetParent = null;
+    const progressChart = charts.find(c => c.data.datasets.length === 2);
+
+    history.add(makeState({ timeMs: 100 }));
+    runFrames();
+
+    const visibleCharts = charts.filter(c => c !== hiddenChart);
+    const rendersBefore = visibleCharts.map(c => c.renders);
+
+    // Hovering activates the index on all visible charts (both datasets on progress chart).
+    charts[0].canvas.onmousemove({});
+    assert.equal(hiddenChart.renders, 0);
+    assert.deepEqual(progressChart.activeCalls.at(-1), [
+      { index: 0, datasetIndex: 0 },
+      { index: 0, datasetIndex: 1 },
+    ]);
+    assert.deepEqual(progressChart.tooltipCalls.at(-1), [
+      { index: 0, datasetIndex: 0 },
+      { index: 0, datasetIndex: 1 },
+    ]);
+    assert.deepEqual(visibleCharts.map(c => c.renders), rendersBefore.map(r => r + 1));
+
+    // Moving within the same index is a no-op.
+    charts[0].canvas.onmousemove({});
+    assert.deepEqual(visibleCharts.map(c => c.renders), rendersBefore.map(r => r + 1));
+
+    // Leaving clears active elements on visible charts; re-entering re-activates.
+    charts[0].canvas.onmouseleave();
+    assert.deepEqual(progressChart.activeCalls.at(-1), []);
+    assert.deepEqual(progressChart.tooltipCalls.at(-1), []);
+    assert.deepEqual(visibleCharts.map(c => c.renders), rendersBefore.map(r => r + 2));
+
+    charts[0].canvas.onmousemove({});
+    assert.deepEqual(progressChart.activeCalls.at(-1), [
+      { index: 0, datasetIndex: 0 },
+      { index: 0, datasetIndex: 1 },
+    ]);
+    assert.deepEqual(visibleCharts.map(c => c.renders), rendersBefore.map(r => r + 3));
+
+    // Adding a state while hovered replays the lookup on the next frame.
+    const lookupsBefore = charts[0].hoverLookups;
+    history.add(makeState({ timeMs: 200 }));
+    runFrames();
+    assert.equal(charts[0].hoverLookups, lookupsBefore + 1);
+  });
+});
+
+await runTest('StateHistoryDisplay toggle reuses charts, cancels pending updates, and syncs drawer close', async () => {
+  let created = 0;
+  await withStatsDom((ctx, config) => {
+    created++;
+    return makeFakeChart(ctx, config);
+  }, async ({ history, toggle, drawer }) => {
+    toggle.checked = true;
+    await toggle.onchange();
+    const initialCount = created;
+    assert.ok(initialCount > 0);
+    assert.equal(drawer.opened.at(-1), 'stats');
+
+    // Close and reopen reuses the same chart instances.
+    toggle.checked = false;
+    await toggle.onchange();
+    assert.equal(drawer.closed.at(-1), 'stats');
+
+    toggle.checked = true;
+    await toggle.onchange();
+    assert.equal(created, initialCount);
+
+    // Unchecking cancels a queued chart update frame.
+    history.add(makeState({ timeMs: 100 }));
+    assert.ok(pending.size > 0);
+    toggle.checked = false;
+    await toggle.onchange();
+    assert.equal(pending.size, 0);
+
+    // Closing from the drawer unchecks the toggle and closes the tab.
+    toggle.checked = true;
+    await toggle.onchange();
+    const closedCount = drawer.closed.length;
+    drawer.closeFromDrawer();
+    assert.equal(toggle.checked, false);
+    assert.equal(drawer.closed.length, closedCount + 1);
+  });
+});
+
 await runTest('StateHistoryDisplay clear updates visible charts and clears active tooltip', async () => {
   const charts = [];
   await withStatsDom((ctx, config) => {
-    ctx.offsetParent = {};
-    const chart = {
-      canvas: ctx,
-      data: config.data,
-      updates: 0,
-      hoverLookups: 0,
-      activeCalls: [],
-      tooltip: { setActiveElements(els) { chart.activeCalls.push(els); } },
-      getElementsAtEventForMode() { chart.hoverLookups++; return [{ index: 0 }]; },
-      setActiveElements() { },
-      render() { },
-      update() { chart.updates++; },
-    };
+    const chart = makeFakeChart(ctx, config);
     charts.push(chart);
     return chart;
   }, async ({ history, toggle }) => {
@@ -331,14 +570,14 @@ await runTest('StateHistoryDisplay clear updates visible charts and clears activ
     const chart = charts[0];
     chart.canvas.onmousemove({});
     assert.equal(chart.hoverLookups, 1);
-    assert.deepEqual(chart.activeCalls.at(-1), [{ index: 0, datasetIndex: 0 }]);
+    assert.deepEqual(chart.tooltipCalls.at(-1), [{ index: 0, datasetIndex: 0 }]);
 
     const updatesBefore = chart.updates;
     history.clear();
     runFrames();
     assert.equal(history._states.length, 0);
     assert.equal(chart.updates, updatesBefore + 1);
-    assert.deepEqual(chart.activeCalls.at(-1), []);
+    assert.deepEqual(chart.tooltipCalls.at(-1), []);
     // Stale hover event must not be replayed against cleared data.
     assert.equal(chart.hoverLookups, 1);
   });
@@ -348,14 +587,7 @@ await runTest('StateHistoryDisplay retries chart initialization after a load err
   let shouldThrow = true;
   await withStatsDom((ctx, config) => {
     if (shouldThrow) throw new Error('boom');
-    return {
-      canvas: ctx,
-      data: config.data,
-      tooltip: { setActiveElements() { } },
-      setActiveElements() { },
-      render() { },
-      update() { },
-    };
+    return makeFakeChart(ctx, config);
   }, async ({ history, loadingNotice, lazyBody }) => {
     await history._initStatsContainer();
     assert.equal(history._statsInitPromise, null);
