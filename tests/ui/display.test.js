@@ -207,23 +207,23 @@ await runTest('reshaping clears immediately and drops a pending solution', () =>
 
 await runTest('a key keeps its colour, and new keys avoid the colours in use', () => {
   const picker = new ColorPicker();
-  const first = picker.pickColor('a');
-  picker.addItem('item-a', first, 'a');
+  const first = picker.pickForKey('a');
+  picker.addItem('item-a', first, ['a']);
 
-  assert.equal(picker.pickColor('a'), first);
-  const second = picker.pickColor('b');
+  assert.equal(picker.pickForKey('a'), first);
+  const second = picker.pickForKey('b');
   assert.notEqual(second, first);
 
   // Avoiding only some keys can reuse the others' colours.
-  picker.addItem('item-b', second, 'b');
-  assert.equal(picker.pickColor(null, ['b']), first);
+  picker.addItem('item-b', second, ['b']);
+  assert.equal(picker.pickAvoiding(['b']), first);
 });
 
 await runTest('a colour is freed when the last item with its key is removed', () => {
   const picker = new ColorPicker();
   const color = picker.pickColor();
-  picker.addItem('one', color, 'k');
-  picker.addItem('two', color, 'k');
+  picker.addItem('one', color, ['k']);
+  picker.addItem('two', color, ['k']);
 
   picker.removeItem('one');
   assert.notEqual(picker.pickColor(), color);
@@ -235,26 +235,59 @@ await runTest('a colour is freed when the last item with its key is removed', ()
 await runTest('overlapping items sharing a key preserve their own colours', () => {
   const picker = new ColorPicker();
   const c1 = picker.pickColor();
-  picker.addItem('one', c1, 'shared');
-  const c2 = picker.pickColor(null, ['shared']);
+  picker.addItem('one', c1, ['shared']);
+  const c2 = picker.pickAvoiding(['shared']);
   assert.notEqual(c2, c1);
-  picker.addItem('two', c2, 'shared');
+  picker.addItem('two', c2, ['shared']);
 
   // Both colours are avoided while both items exist.
-  const c3 = picker.pickColor(null, ['shared']);
+  const c3 = picker.pickAvoiding(['shared']);
   assert.notEqual(c3, c1);
   assert.notEqual(c3, c2);
 
   // Removing the second item frees c2 while keeping c1 reserved on 'shared'.
   picker.removeItem('two');
-  assert.equal(picker.pickColor('shared'), c1);
-  assert.equal(picker.pickColor(null, ['shared']), c2);
+  assert.equal(picker.pickForKey('shared'), c1);
+  assert.equal(picker.pickAvoiding(['shared']), c2);
+});
+
+await runTest('keyless items get distinct colours freed on removal', () => {
+  const picker = new ColorPicker();
+  const first = picker.pickColor();
+  picker.addItem('one', first);
+  const second = picker.pickColor();
+  assert.notEqual(second, first);
+  picker.addItem('two', second);
+
+  picker.removeItem('one');
+  assert.equal(picker.pickColor(), first);
+});
+
+await runTest('re-adding an item replaces its colour and keys', () => {
+  const picker = new ColorPicker(['a', 'b', 'c']);
+  picker.addItem('item', 'a', ['k1']);
+  picker.addItem('item', 'b', ['k2']);
+
+  assert.equal(picker.pickColor(), 'a');
+  assert.equal(picker.pickForKey('k1'), 'a');
+  assert.equal(picker.pickForKey('k2'), 'b');
+});
+
+await runTest('clear resets all items and keys', () => {
+  const picker = new ColorPicker(['a', 'b']);
+  picker.addItem('one', 'a', ['k1']);
+  picker.addItem('two', 'b', ['k2']);
+
+  picker.clear();
+  assert.equal(picker.pickColor(), 'a');
+  assert.equal(picker.pickForKey('k2'), 'a');
+  assert.equal(picker.removeItem('one'), false);
 });
 
 await runTest('once the colours run out, new ones are random', () => {
   const picker = new ColorPicker();
-  for (const [i, color] of picker.COLOR_LIST.entries()) {
-    picker.addItem(i, color, i);
+  for (const [i, color] of ColorPicker.COLOR_LIST.entries()) {
+    picker.addItem(i, color, [i]);
   }
   assert.match(picker.pickColor(), /^rgb\(\d+,\d+,\d+\)$/);
 });

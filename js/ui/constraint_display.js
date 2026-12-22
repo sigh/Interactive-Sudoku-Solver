@@ -550,9 +550,8 @@ export class CustomLine extends GenericLine {
   }
 
   removeItem(item) {
-    if (this._colorPicker.removeItem(item)) {
-      item.parentNode?.removeChild(item);
-    }
+    this._colorPicker.removeItem(item);
+    super.removeItem(item);
   }
 
   makeIcon(constraint, options) {
@@ -572,7 +571,7 @@ export class CustomLine extends GenericLine {
 
     const colorKey = `${constraint.displayKey()}-${constraint.type}`;
     // Note: We want the colors to be consistent, even for makeIcon.
-    const color = this._colorPicker.pickColor(colorKey);
+    const color = this._colorPicker.pickForKey(colorKey);
     const lineOptions = {
       color,
       width: LineOptions.THIN_LINE_WIDTH,
@@ -594,7 +593,7 @@ export class CustomLine extends GenericLine {
     // Icons are never passed to removeItem, so register them under the
     // colorKey itself rather than the element. This keeps the color reserved
     // without accumulating an entry per icon.
-    this._colorPicker.addItem(isIcon ? colorKey : elem, color, colorKey);
+    this._colorPicker.addItem(isIcon ? colorKey : elem, color, [colorKey]);
 
     return elem;
   }
@@ -747,18 +746,18 @@ class ShadedRegion extends BaseConstraintDisplayItem {
   constructor(svg, cellPositioner) {
     super(svg, cellPositioner);
     this._unusedPatternId = 0;
-    this._cellColors = new ColorPicker();
+    this._colorPicker = new ColorPicker();
 
     this.clear();
   }
 
   clear() {
     super.clear();
-    this._cellColors.clear();
+    this._colorPicker.clear();
   }
 
   removeItem(item) {
-    this._cellColors.removeItem(item);
+    this._colorPicker.removeItem(item);
     super.removeItem(item);
   }
 
@@ -816,7 +815,7 @@ class ShadedRegion extends BaseConstraintDisplayItem {
     }
 
     if (!colorOverride) {
-      this._cellColors.addItem(region, color, ...cellIndexes);
+      this._colorPicker.addItem(region, color, cellIndexes);
     }
 
     // Draw the sum in the top-left most cell, i.e. the smallest index.
@@ -843,7 +842,7 @@ class ShadedRegion extends BaseConstraintDisplayItem {
         if (adjCell !== null) adjacentCells.push(adjCell);
       }
     }
-    return this._cellColors.pickColor(null, adjacentCells);
+    return this._colorPicker.pickAvoiding(adjacentCells);
   }
 }
 
@@ -852,18 +851,17 @@ class CountingCircles extends BaseConstraintDisplayItem {
 
   constructor(svg, cellPositioner) {
     super(svg, cellPositioner);
-    this._circleColors = new ColorPicker();
+    this._colorPicker = new ColorPicker();
   }
 
   clear() {
     super.clear();
-    this._circleColors.clear();
+    this._colorPicker.clear();
   }
 
   removeItem(item) {
-    if (this._circleColors.removeItem(item)) {
-      item.parentNode?.removeChild(item);
-    }
+    this._colorPicker.removeItem(item);
+    super.removeItem(item);
   }
 
   drawItem(constraint, _) {
@@ -879,7 +877,7 @@ class CountingCircles extends BaseConstraintDisplayItem {
   _makeItem(constraint, colorOverride) {
     const cells = constraint.cells;
     const region = createSvgElement('g');
-    const color = colorOverride || this._circleColors.pickColor();
+    const color = colorOverride || this._colorPicker.pickColor();
 
     for (const cellId of cells) {
       const point = this.cellIdCenter(cellId);
@@ -893,7 +891,7 @@ class CountingCircles extends BaseConstraintDisplayItem {
     }
 
     if (!colorOverride) {
-      this._circleColors.addItem(region, color);
+      this._colorPicker.addItem(region, color);
     }
 
     return region;
@@ -1108,9 +1106,8 @@ class BorderedRegion extends BaseConstraintDisplayItem {
   }
 
   removeItem(item) {
-    if (this._colorPicker.removeItem(item)) {
-      item.parentNode?.removeChild(item);
-    }
+    this._colorPicker.removeItem(item);
+    super.removeItem(item);
   }
 
   drawItem(constraint, options) {

@@ -4,6 +4,7 @@ const {
   clearDOMNode,
   copyToClipboard,
   isIterable,
+  MultiMap,
   setIntersectSize,
   setSvgAttrs,
 } = await import('../util.js' + self.VERSION_PARAM);
@@ -476,7 +477,7 @@ export class CellValueDisplay extends DisplayItem {
 
 export class ColorPicker {
   // Default color list.
-  COLOR_LIST = [
+  static COLOR_LIST = [
     'teal',
     'red',
     'orange',
@@ -488,57 +489,59 @@ export class ColorPicker {
     'olive',
   ];
 
-  constructor() {
+  constructor(colors = ColorPicker.COLOR_LIST) {
+    this._colors = colors;
     this._itemState = new Map();
-    this._keyToItems = new Map();
+    this._keyToItems = new MultiMap();
   }
 
-  // Pick a color:
-  // - If there is already a color for the given key then use that.
-  // - Otherwise pick a color that is not used by any of the avoidKeys.
-  // - If avoidKeys is not set then avoid all used keys.
-  pickColor(key = null, avoidKeys) {
-    if (key !== null && this._keyToItems.has(key)) {
-      const firstItem = this._keyToItems.get(key).values().next().value;
-      return this._itemState.get(firstItem).color;
-    }
-
+  // Pick a color not used by any registered item.
+  pickColor() {
     const avoidColors = new Set();
-    if (!avoidKeys) {
-      for (const state of this._itemState.values()) {
-        avoidColors.add(state.color);
-      }
-    } else {
-      for (const k of avoidKeys) {
-        const items = this._keyToItems.get(k);
-        if (!items) continue;
-        for (const item of items) {
-          avoidColors.add(this._itemState.get(item).color);
-        }
+    for (const state of this._itemState.values()) {
+      avoidColors.add(state.color);
+    }
+    return this._firstUnusedColor(avoidColors);
+  }
+
+  // Reuse the color already assigned to `key`, or pick an unused color.
+  pickForKey(key) {
+    const existing = this._keyToItems.get(key);
+    if (existing.length) {
+      return this._itemState.get(existing[0]).color;
+    }
+    return this.pickColor();
+  }
+
+  // Pick a color not used by any item registered under `avoidKeys`.
+  pickAvoiding(avoidKeys) {
+    const avoidColors = new Set();
+    for (const key of avoidKeys) {
+      for (const item of this._keyToItems.get(key)) {
+        avoidColors.add(this._itemState.get(item).color);
       }
     }
+    return this._firstUnusedColor(avoidColors);
+  }
 
-    for (const color of this.COLOR_LIST) {
+  _firstUnusedColor(avoidColors) {
+    for (const color of this._colors) {
       if (!avoidColors.has(color)) return color;
     }
-
-    return this.constructor._randomColor();
+    return ColorPicker._randomColor();
   }
 
   static _randomColor() {
     return `rgb(${Math.random() * 255 | 0},${Math.random() * 255 | 0},${Math.random() * 255 | 0})`;
   }
 
-  addItem(item, color, ...keys) {
+  addItem(item, color, keys = []) {
     if (this._itemState.has(item)) this.removeItem(item);
 
     const keySet = new Set(keys);
     this._itemState.set(item, { color, keys: keySet });
     for (const key of keySet) {
-      if (!this._keyToItems.has(key)) {
-        this._keyToItems.set(key, new Set());
-      }
-      this._keyToItems.get(key).add(item);
+      this._keyToItems.add(key, item);
     }
   }
 
@@ -547,16 +550,9 @@ export class ColorPicker {
     if (!state) return false;
 
     for (const key of state.keys) {
-      const keyItems = this._keyToItems.get(key);
-      keyItems.delete(item);
-      // If there are no more items with this key, then remove it.
-      if (!keyItems.size) {
-        this._keyToItems.delete(key);
-      }
+      this._keyToItems.delete(key, item);
     }
-
     this._itemState.delete(item);
-
     return true;
   }
 
@@ -564,7 +560,7 @@ export class ColorPicker {
     this._itemState.clear();
     this._keyToItems.clear();
   }
-};
+}
 
 export class DisplayContainer {
   constructor(container) {
