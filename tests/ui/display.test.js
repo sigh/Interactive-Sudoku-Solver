@@ -2,13 +2,11 @@ import assert from 'node:assert/strict';
 
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { FakeElement, makeFakeDocument } from '../helpers/mock_dom.js';
+import { FakeElement, installFakeRaf, makeFakeDocument } from '../helpers/mock_dom.js';
 
 ensureGlobalEnvironment({ needWindow: true, documentValue: makeFakeDocument() });
 
-const frames = [];
-window.requestAnimationFrame = (cb) => frames.push(cb);
-const runFrames = () => { for (const cb of frames.splice(0)) cb(); };
+const { runFrames } = installFakeRaf();
 
 // Timers wait for runTimers(), rather than their delay.
 const timers = [];
@@ -187,12 +185,20 @@ await runTest('a short incomplete solution keeps copy disabled', () => {
   assert.equal(copy.disabled, true);
 });
 
-await runTest('reshaping drops a pending solution', () => {
-  const { display } = makeSolutionDisplay();
+await runTest('reshaping clears immediately and drops a pending solution', () => {
+  const { display, copy } = makeSolutionDisplay();
+  display.setSolution(SOLVED_4x4);
+  runFrames();
+  assert.equal(display.getSvg().children.length, 16);
+  assert.equal(copy.disabled, false);
+
   display.setSolution(SOLVED_4x4);
   display.reshape(CellGeometry.fromGridSize(4));
+  assert.equal(display.getSvg().children.length, 0);
+  assert.equal(copy.disabled, true);
   runFrames();
   assert.equal(display.getSvg().children.length, 0);
+  assert.equal(copy.disabled, true);
 });
 
 // ============================================================================

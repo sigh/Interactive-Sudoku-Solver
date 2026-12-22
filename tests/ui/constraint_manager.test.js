@@ -2,14 +2,12 @@ import assert from 'node:assert/strict';
 
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { FakeFormData, makeFakeDocument, makeStorage } from '../helpers/mock_dom.js';
+import { FakeFormData, installFakeRaf, makeFakeDocument, makeStorage } from '../helpers/mock_dom.js';
 import { constraintPage } from '../helpers/page_markup.js';
 
 ensureGlobalEnvironment({ needWindow: true, documentValue: makeFakeDocument() });
 
-const frames = [];
-window.requestAnimationFrame = (cb) => frames.push(cb);
-const runFrames = () => { for (const cb of frames.splice(0)) cb(); };
+const { runFrames } = installFakeRaf();
 
 globalThis.addEventListener = () => { };
 globalThis.removeEventListener = () => { };

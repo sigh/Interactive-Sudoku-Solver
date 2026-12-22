@@ -247,29 +247,27 @@ export const requiredBits = (n) => {
 
 export const deferUntilAnimationFrame = (fn) => {
   let lastArgs = null;
-  let promise = null;
-  let alreadyEnqueued = false;
-  return ((...args) => {
+  let frameId = null;
+
+  const deferred = (...args) => {
     lastArgs = args;
+    if (frameId !== null) return;
+    frameId = window.requestAnimationFrame(() => {
+      const argsToRun = lastArgs;
+      lastArgs = null;
+      frameId = null;
+      fn(...argsToRun);
+    });
+  };
 
-    if (!alreadyEnqueued) {
-      alreadyEnqueued = true;
-      promise = new Promise((resolve) => {
-        window.requestAnimationFrame(() => {
-          try {
-            fn(...lastArgs);
-          } finally {
-            resolve();
-            lastArgs = null;
-            promise = null;
-            alreadyEnqueued = false;
-          }
-        });
-      });
-    }
+  deferred.cancel = () => {
+    if (frameId === null) return;
+    window.cancelAnimationFrame(frameId);
+    frameId = null;
+    lastArgs = null;
+  };
 
-    return promise;
-  });
+  return deferred;
 };
 
 // A timer which can be paused and unpaused and accumulates the elapsed time.

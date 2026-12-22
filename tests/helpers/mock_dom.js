@@ -447,6 +447,43 @@ export const makeStorage = () => {
   };
 };
 
+// Installs fake requestAnimationFrame / cancelAnimationFrame on `target`
+// (defaulting to window) and returns controls to run, inspect, clear, or restore.
+export const installFakeRaf = (target = globalThis.window) => {
+  const origRaf = target.requestAnimationFrame;
+  const origCaf = target.cancelAnimationFrame;
+  let nextId = 0;
+  const pending = new Map();
+  const cancelledIds = [];
+
+  target.requestAnimationFrame = (cb) => {
+    const id = ++nextId;
+    pending.set(id, cb);
+    return id;
+  };
+  target.cancelAnimationFrame = (id) => {
+    cancelledIds.push(id);
+    pending.delete(id);
+  };
+
+  return {
+    pending,
+    cancelledIds,
+    runFrames(n = 1) {
+      for (let i = 0; i < n; i++) {
+        const batch = [...pending.values()];
+        pending.clear();
+        for (const cb of batch) cb();
+      }
+    },
+    clearFrames() { pending.clear(); },
+    restore() {
+      target.requestAnimationFrame = origRaf;
+      target.cancelAnimationFrame = origCaf;
+    },
+  };
+};
+
 // Builds an element: h('select', { name: 'x' }, ...children). Boolean values
 // set properties (e.g. disabled), `class` sets the classes, and the rest are
 // attributes.

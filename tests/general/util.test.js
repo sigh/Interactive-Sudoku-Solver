@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
+import { installFakeRaf } from '../helpers/mock_dom.js';
 
 ensureGlobalEnvironment();
 
@@ -37,6 +38,7 @@ const {
   RandomIntGenerator,
   canonicalJSON,
   Timer,
+  deferUntilAnimationFrame,
 } = await import('../../js/util.js');
 
 // ============================================================================
@@ -1026,6 +1028,88 @@ await runTest('setSvgAttrs sets each attribute', () => {
   setSvgAttrs({ setAttribute: (k, v) => attrs[k] = v },
     { 'stroke': 'red', 'stroke-width': 2 });
   assert.deepEqual(attrs, { 'stroke': 'red', 'stroke-width': 2 });
+});
+
+// ============================================================================
+// deferUntilAnimationFrame
+// ============================================================================
+
+const withFakeRaf = (fn) => {
+  const origWindow = globalThis.window;
+  const fakeWindow = {};
+  const raf = installFakeRaf(fakeWindow);
+  globalThis.window = fakeWindow;
+  try {
+    fn(raf);
+  } finally {
+    globalThis.window = origWindow;
+  }
+};
+
+await runTest('deferUntilAnimationFrame coalesces calls with the latest args', () => {
+  withFakeRaf(({ pending, runFrames }) => {
+    const seen = [];
+    const deferred = deferUntilAnimationFrame((...args) => seen.push(args));
+    deferred(1, 'a');
+    deferred(2, 'b');
+    deferred(3, 'c');
+
+    assert.equal(pending.size, 1);
+    assert.deepEqual(seen, []);
+    runFrames();
+    assert.deepEqual(seen, [[3, 'c']]);
+  });
+});
+
+await runTest('deferUntilAnimationFrame.cancel drops a pending frame and ignores idle calls', () => {
+  withFakeRaf(({ pending, cancelledIds, runFrames }) => {
+    const seen = [];
+    const deferred = deferUntilAnimationFrame((v) => seen.push(v));
+
+    deferred.cancel();
+    assert.deepEqual(cancelledIds, []);
+
+    deferred(1);
+    const id = [...pending.keys()][0];
+    deferred.cancel();
+    assert.deepEqual(cancelledIds, [id]);
+    assert.equal(pending.size, 0);
+    runFrames();
+    assert.deepEqual(seen, []);
+  });
+});
+
+await runTest('deferUntilAnimationFrame.cancel followed by a new call runs only the new call', () => {
+  withFakeRaf(({ pending, runFrames }) => {
+    const seen = [];
+    const deferred = deferUntilAnimationFrame((v) => seen.push(v));
+
+    deferred('stale');
+    deferred.cancel();
+    deferred('fresh');
+    assert.equal(pending.size, 1);
+
+    runFrames();
+    assert.deepEqual(seen, ['fresh']);
+  });
+});
+
+await runTest('deferUntilAnimationFrame allows re-entrant scheduling inside fn', () => {
+  withFakeRaf(({ pending, runFrames }) => {
+    const seen = [];
+    const deferred = deferUntilAnimationFrame((v) => {
+      seen.push(v);
+      if (v === 1) deferred(2);
+    });
+
+    deferred(1);
+    runFrames();
+    assert.deepEqual(seen, [1]);
+    assert.equal(pending.size, 1);
+
+    runFrames();
+    assert.deepEqual(seen, [1, 2]);
+  });
 });
 
 logSuiteComplete('util');

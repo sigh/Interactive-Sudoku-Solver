@@ -38,10 +38,10 @@ export class DebugFlameGraphView {
 
     // Render scheduling.
     // Centralize gating here so callers can always just call `_render()`.
-    const renderDeferred = deferUntilAnimationFrame(this._renderImpl.bind(this));
+    this._renderDeferred = deferUntilAnimationFrame(this._renderImpl.bind(this));
     this._render = () => {
       if (!this._enabled) return;
-      renderDeferred();
+      this._renderDeferred();
     };
 
     this._hover = {
@@ -93,6 +93,7 @@ export class DebugFlameGraphView {
     this._enabled = !!enabled;
     this._syncVisibility();
     if (!this._enabled) {
+      this._renderDeferred.cancel();
       this._clearHover();
       return;
     }

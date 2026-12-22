@@ -759,9 +759,10 @@ export class SolutionDisplay extends CellValueDisplay {
   }
 
   reshape(geometry) {
-    // This clears the solution, but importantly it overwrites any pending
-    // setSolution calls.
-    this.setSolution();
+    this.setSolution.cancel();
+    this._currentSolution = [];
+    this.clear();
+    if (this._copyElem) this._copyElem.disabled = true;
     super.reshape(geometry);
   }
 

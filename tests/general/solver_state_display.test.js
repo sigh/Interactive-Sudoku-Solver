@@ -2,13 +2,11 @@ import assert from 'node:assert/strict';
 
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, runTestCases, logSuiteComplete } from '../helpers/test_runner.js';
-import { makeFakeDocument } from '../helpers/mock_dom.js';
+import { installFakeRaf, makeFakeDocument } from '../helpers/mock_dom.js';
 
 ensureGlobalEnvironment({ needWindow: true, documentValue: makeFakeDocument() });
 
-const frames = [];
-window.requestAnimationFrame = (cb) => frames.push(cb);
-const runFrames = () => { for (const cb of frames.splice(0)) cb(); };
+const { pending, runFrames } = installFakeRaf();
 
 const storage = new Map();
 globalThis.sessionStorage = {
@@ -237,9 +235,9 @@ await runTest('batched state snapshots render the final exact estimate', () => {
     done: true, estimate: { solutions: 1, samples: 258, exact: true },
   });
   display.setState({ ...finalStatus, extra: { solutions: [[1]] } });
-  const queued = frames.length;
+  const queued = pending.size;
   display.setState(finalStatus);
-  assert.equal(frames.length, queued, 'final updates share one animation frame');
+  assert.equal(pending.size, queued, 'final updates share one animation frame');
   assert.equal(estimated(), '~0', 'nothing renders until the frame');
   runFrames();
   assert.equal(estimated(), '1');

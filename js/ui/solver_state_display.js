@@ -27,7 +27,6 @@ export class SolverStateDisplay {
   }
 
   _lazyUpdateState(state) {
-    if (!state) return;
     this._displayStateVariables(state);
 
     this._updateProgressBar(state);
@@ -84,7 +83,7 @@ export class SolverStateDisplay {
   }
 
   clear() {
-    this._lazyUpdateState(null);
+    this._lazyUpdateState.cancel();
     for (const v in this._stateVars) {
       this._stateVars[v].textContent = '';
     }
@@ -244,11 +243,10 @@ export class StateHistoryDisplay {
     this._visible = false;
     this._isEstimateMode = false;
 
-    this._setUpChartToggle();
     this._charts = [];
-
     this._updateCharts = deferUntilAnimationFrame(
       this._updateCharts.bind(this));
+    this._setUpChartToggle();
 
     this.clear();
   }
@@ -352,6 +350,7 @@ export class StateHistoryDisplay {
 
     const setVisible = async (visible) => {
       if (!visible) {
+        this._updateCharts.cancel();
         this._bottomDrawer.closeTab(this.TAB_ID);
         this._visible = false;
         return;

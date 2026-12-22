@@ -3,12 +3,10 @@ import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import { ScriptedStepSolver } from '../helpers/scripted_step_solver.js';
-import { makeFakeDocument, makeStorage } from '../helpers/mock_dom.js';
-
-const frames = [];
+import { installFakeRaf, makeFakeDocument, makeStorage } from '../helpers/mock_dom.js';
 
 ensureGlobalEnvironment({ needWindow: true, documentValue: makeFakeDocument() });
-globalThis.window.requestAnimationFrame = (cb) => frames.push(cb);
+const { runFrames, clearFrames } = installFakeRaf();
 
 globalThis.sessionStorage = makeStorage();
 globalThis.localStorage = makeStorage();
@@ -19,12 +17,6 @@ const { SolverProxy, DEFAULT_MODE, Modes, getModeDescription } =
 const { CellGeometry } = await import('../../js/cell_geometry.js');
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
-
-const runFrames = (n) => {
-  for (let i = 0; i < n; i++) {
-    for (const cb of frames.splice(0)) cb();
-  }
-};
 
 const pressKey = (type, key) => document.dispatch(type, {
   key, target: null, preventDefault() { },
@@ -256,7 +248,7 @@ await runTest('holding n moves one step per result and stops on release', async 
     runFrames(10);
     assert.equal(solver.calls.length, 5, 'nothing is requested after release');
     assert.match(iterationState.textContent, /^Step 4 /);
-    frames.length = 0;
+    clearFrames();
   });
 });
 
