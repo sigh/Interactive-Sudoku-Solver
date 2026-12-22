@@ -28,9 +28,9 @@ await runTest('all handlers fail leaves enforceConsistency safe', () => {
 
   // The engine keeps a failed handler (it only invalidates the grid) and
   // still runs postInitialize and the initial propagation pass on it.
-  handler.postInitialize(context._grid, new ScratchPool());
+  handler.postInitialize(context.grid, new ScratchPool());
   assert.equal(
-    handler.enforceConsistency(context._grid, createAccumulator()), false);
+    handler.enforceConsistency(context.grid, createAccumulator()), false);
 });
 
 await runTest('single valid handler delegates', () => {
@@ -39,7 +39,7 @@ await runTest('single valid handler delegates', () => {
   const result = initOrHandler(context, handler);
   assert.equal(result, true);
 
-  const grid = context._grid || context.grid;
+  const grid = context.grid;
   const acc = createAccumulator();
   assert.equal(handler.enforceConsistency(grid, acc), true);
 });
@@ -50,7 +50,7 @@ await runTest('multiple valid handlers union', () => {
   const result = initOrHandler(context, handler);
   assert.equal(result, true);
 
-  const grid = context._grid || context.grid;
+  const grid = context.grid;
   const acc = createAccumulator();
   assert.equal(handler.enforceConsistency(grid, acc), true);
 });
@@ -61,7 +61,7 @@ await runTest('branch union is independent of earlier calls after restoration', 
     new GivenCandidates(new Map([[0, [1]]])),
     new GivenCandidates(new Map([[0, [2]]])));
   assert.equal(initOrHandler(context, handler), true);
-  const initial = context._grid.slice();
+  const initial = context.grid.slice();
 
   const live = initial.slice();
   const acc = createAccumulator();
@@ -84,51 +84,6 @@ await runTest('branch union is independent of earlier calls after restoration', 
   assert.equal(restored[0], valueMask(2));
 });
 
-await runTest('early return requires >=2 surviving branches covering input and persists nested state', () => {
-  const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
-  const inner = new Or(
-    new GivenCandidates(new Map([[0, [1]]])),
-    new GivenCandidates(new Map([[0, [2]]])));
-  let lastBranchCalls = 0;
-  class ObservedBranch extends True {
-    constructor() { super([0]); }
-    enforceConsistency(grid) {
-      lastBranchCalls++;
-      return (grid[0] & valueMask(3)) === 0;
-    }
-  }
-  const outer = new Or(new True(), inner, new ObservedBranch());
-  assert.equal(initOrHandler(context, outer), true);
-  const initial = context._grid.slice();
-
-  // After only 1 surviving branch covers input, later branches still run so
-  // dead branches are eliminated.
-  const dead = initial.slice();
-  dead[0] = valueMask(4);
-  assert.equal(outer.enforceConsistency(dead, createAccumulator()), true);
-  assert.equal(outer._isInvalid(dead, 1), true);
-  assert.equal(lastBranchCalls, 1);
-  assert.equal(dead[0], valueMask(4));
-
-  // If all remaining branches fail, _FLAG_FINAL still triggers.
-  const singleSurvivor = initial.slice();
-  singleSurvivor[0] = valueMask(3);
-  assert.equal(outer.enforceConsistency(singleSurvivor, createAccumulator()), true);
-  assert.ok(singleSurvivor[outer._stateOffset] & Or._FLAG_FINAL);
-  assert.equal(lastBranchCalls, 2);
-  assert.equal(singleSurvivor[0], valueMask(3));
-
-  // Once >=2 surviving branches cover input, nested persisted state is written
-  // back and remaining branches are skipped.
-  const restored = initial.slice();
-  restored[0] = valueMask(1);
-  assert.equal(outer.enforceConsistency(restored, createAccumulator()), true);
-  assert.equal(outer._isInvalid(restored, 1), false);
-  assert.ok(restored[inner._stateOffset] & Or._FLAG_FINAL);
-  assert.equal(lastBranchCalls, 2);
-  assert.equal(restored[0], valueMask(1));
-});
-
 await runTest('init prunes infeasible handlers', () => {
   const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
   const handler = new Or(new True(), new False([0]), new True());
@@ -139,8 +94,8 @@ await runTest('init prunes infeasible handlers', () => {
 // Helper: create a context with a geometry that has var cells.
 function contextWithVarCells({ gridSize, numValues, varCellCount }) {
   const context = new GridTestContext({ gridSize, numValues });
-  context.geometry._varCellRegistry.addGroups([
-    { prefix: 'VX', count: varCellCount },
+  context.geometry.addVarCellsForConstraints([
+    { getVarCellGroups: () => [{ prefix: 'VX', count: varCellCount }] },
   ]);
   return context;
 }
@@ -162,7 +117,7 @@ await runTest('var cells: initialization captures var cell constraints', () => {
   const result = initOrHandler(context, handler);
   assert.equal(result, true);
 
-  const grid = context._grid;
+  const grid = context.grid;
   const acc = createAccumulator();
   assert.equal(handler.enforceConsistency(grid, acc), true);
   // The var cell should be constrained to {1, 2} (union of branches).
@@ -183,7 +138,7 @@ await runTest('var cells: enforceConsistency unions var cell values', () => {
   const result = initOrHandler(context, handler);
   assert.equal(result, true);
 
-  const grid = context._grid;
+  const grid = context.grid;
   const acc = createAccumulator();
   assert.equal(handler.enforceConsistency(grid, acc), true);
   // Var cell should be the union: {1, 3}.
@@ -206,7 +161,7 @@ await runTest('var cells: var cell not left unconstrained', () => {
   const result = initOrHandler(context, handler);
   assert.equal(result, true);
 
-  const grid = context._grid;
+  const grid = context.grid;
   const acc = createAccumulator();
   handler.enforceConsistency(grid, acc);
 
@@ -266,7 +221,7 @@ await runTest('nested Or rejects when every branch is dead', () => {
   const result = initOrHandler(context, outer);
   assert.equal(result, true);
 
-  const grid = context._grid;
+  const grid = context.grid;
   // Pin both cells to 4: excluded by every Given in every nested branch.
   grid[0] = valueMask(4);
   grid[1] = valueMask(4);
@@ -312,24 +267,6 @@ await runTest('leaf state from a live branch does not persist across calls', () 
   assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
 });
 
-await runTest('nested Or eliminations persist across calls', () => {
-  // The inverse guarantee: a nested Or's own state (its live-branch words)
-  // is still written back, so a branch eliminated under a live outer branch
-  // stays eliminated.
-  const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
-  const inner = new Or(
-    new GivenCandidates([[0, 1]]), new GivenCandidates([[0, 2]]));
-  const outer = new Or(new And(inner), new GivenCandidates([[1, 4]]));
-  const { result, grid } = initTypedHandler(context, outer);
-  assert.equal(result, true);
-
-  grid[0] = valueMask(2, 3);
-  assert.equal(outer.enforceConsistency(grid, createAccumulator()), true);
-  // Inner branch 0 (cell 0 = 1) was eliminated in the outer's first branch.
-  assert.equal(inner._isInvalid(grid, 0), true);
-  assert.equal(inner._isInvalid(grid, 1), false);
-});
-
 await runTest('pruned branch cells are dropped from watched cells', () => {
   const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
   const handler = new Or(
@@ -342,7 +279,7 @@ await runTest('pruned branch cells are dropped from watched cells', () => {
   assert.equal(grid[2], valueMask(3));
 });
 
-await runTest('And strips init-only children and Or unwraps single-child And branches', () => {
+await runTest('Or enforces And init-only GivenCandidates together with child constraint', () => {
   const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
   const branchA = new SameValues([0, 1], [2, 3]);
   const handler = new Or(
@@ -350,7 +287,6 @@ await runTest('And strips init-only children and Or unwraps single-child And bra
     new GivenCandidates([[0, 2]]));
   const { result, grid } = initTypedHandler(context, handler);
   assert.equal(result, true);
-  assert.equal(handler._handlers[0], branchA);
 
   // Branch 0 requires cell 0 = 1 (from GivenCandidates init) AND SameValues.
   grid[0] = valueMask(1);

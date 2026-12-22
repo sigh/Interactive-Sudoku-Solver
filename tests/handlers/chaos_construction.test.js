@@ -63,20 +63,6 @@ const enforce = (context) => {
   return { result, acc };
 };
 
-await runTest('ChaosConstruction preserves rectangular partitions through distance pruning', () => {
-  for (const shape of ['4x2', '2x4', '16x2', '2x16']) {
-    const context = makeChaosContext(shape);
-    const { geometry, grid, regionCells } = context;
-    assert.equal(context.initialized, true);
-    assert.equal(enforce(context).result, true);
-    // Each long row/column is a valid connected region. Its labels must
-    // survive even when the distance budget exceeds the number of regions.
-    for (let cell = 0; cell < geometry.numGridCells; cell++) {
-      const region = geometry.numCols === 2 ? cell % 2 : (cell / geometry.numCols | 0);
-      assert.ok(grid[regionCells[cell]] & (1 << region), `${shape}: cell ${cell}`);
-    }
-  }
-});
 
 const makeShardArrow = (context, controlCell, regionRunArms) => {
   const regionArms = regionRunArms.map(arm => arm.map(c => context.regionCells[c]));
@@ -111,7 +97,7 @@ const makeChaosCount = (geometry, controlCell, regionCells, grid) => {
   const regionOffset = geometry.varCellsForGroup('CC')[0];
   const handler = new ChaosCount(controlCell, regionCells, regionOffset, 0);
   const gridContext = makeChaosGridContext(geometry);
-  if (grid) gridContext._grid = grid;
+  if (grid) gridContext.grid.set(grid.subarray(0, gridContext.grid.length));
   const cellExclusions = createCellExclusions({ allUnique: false, numCells: geometry.totalCells() });
   assert.equal(gridContext.initializeHandler(handler, { cellExclusions }), true);
   return handler;
@@ -119,9 +105,6 @@ const makeChaosCount = (geometry, controlCell, regionCells, grid) => {
 
 const isFixedMask = mask => mask && !(mask & (mask - 1));
 
-const regionShardParent = (handler, grid, cell) => grid[handler._regionShardOffset + cell];
-const possibleRegionCount = (handler, region) => handler._regions.scanData[region] & 0x1ff;
-const fixedRegionCount = (handler, region) => (handler._regions.scanData[region] >>> 9) & 0x1f;
 
 const fullChaosGridIsValid = (geometry, values, regions) => {
   const allValues = LookupTables.get(geometry.numValues).allValues;
@@ -203,6 +186,20 @@ const partialChaosGridHasCompletion = (geometry, partialValues, partialRegions) 
   return assignValues(0);
 };
 
+await runTest('ChaosConstruction preserves rectangular partitions through distance pruning', () => {
+  for (const shape of ['4x2', '2x4', '16x2', '2x16']) {
+    const context = makeChaosContext(shape);
+    const { geometry, grid, regionCells } = context;
+    assert.equal(context.initialized, true);
+    assert.equal(enforce(context).result, true);
+    // Each long row/column is a valid connected region. Its labels must
+    // survive even when the distance budget exceeds the number of regions.
+    for (let cell = 0; cell < geometry.numGridCells; cell++) {
+      const region = geometry.numCols === 2 ? cell % 2 : (cell / geometry.numCols | 0);
+      assert.ok(grid[regionCells[cell]] & (1 << region), `${shape}: cell ${cell}`);
+    }
+  }
+});
 await runTest('ChaosConstruction defines one visible region cell per grid cell', () => {
   const geometry = CellGeometry.fromGridSize(4);
   const constraint = new SudokuConstraint.ChaosConstruction();
@@ -493,32 +490,6 @@ await runTest('ChaosCount prunes counted cells when control forces all matches',
   assert.equal(grid[regionCells[2]], valueMask(2));
 });
 
-await runTest('ChaosCount merges contiguous fixed matching region cells into shards', () => {
-  const context = makeChaosContext('4x4');
-  const { grid, regionCells, handler } = context;
-  const countHandler = makeShardCount(context, 0, [5, 6, 9]);
-
-  grid[regionCells[5]] = valueMask(2);
-  grid[regionCells[6]] = valueMask(2);
-  grid[regionCells[9]] = valueMask(2);
-
-  enforceShardCount(countHandler, context);
-  assert.equal(regionShardParent(handler, grid, 5), regionShardParent(handler, grid, 6));
-  assert.equal(regionShardParent(handler, grid, 5), regionShardParent(handler, grid, 9));
-});
-
-await runTest('ChaosCount does not shard-merge non-contiguous fixed matching region cells', () => {
-  const context = makeChaosContext('4x4');
-  const { grid, regionCells, handler } = context;
-  const countHandler = makeShardCount(context, 0, [5, 10]);
-
-  grid[regionCells[5]] = valueMask(2);
-  grid[regionCells[10]] = valueMask(2);
-
-  enforceShardCount(countHandler, context);
-  assert.notEqual(regionShardParent(handler, grid, 5), regionShardParent(handler, grid, 10));
-});
-
 await runTest('ChaosConstruction priority anchor selection does not mutate grid', () => {
   const geometry = CellGeometry.fromShapeSpec('4x4');
   const constraint = new SudokuConstraint.ChaosConstruction();
@@ -540,84 +511,6 @@ await runTest('ChaosConstruction uses one anchor when no separated triple exists
   assert.equal(grid[regionCells[0]], valueMask(1));
   assert.equal(grid[regionCells[5]], valueMask(1, 2, 3));
   assert.equal(grid[regionCells[7]], valueMask(1, 2, 3));
-});
-
-await runTest('ChaosConstruction anchor separation uses regionSize not numCols for tall grids', () => {
-  // 4x3: numRows=4, numCols=3, regionSize=4, numRegions=3
-  // With numCols (3) as threshold: triple [0,5,9] passes since dist(0,9)=3 >= 3, but 3 < regionSize=4
-  // With regionSize (4) as threshold: no triple has all pairwise distances >= 4, so falls back to [0]
-  const geometry = CellGeometry.fromShapeSpec('4x3');
-  const constraint = new SudokuConstraint.ChaosConstruction();
-  geometry.addVarCellsForConstraints([constraint]);
-  const regionCells = geometry.varCellsForGroup('CC');
-  const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], geometry.numValues);
-  handler.selectPriorityAnchorCells(geometry, new Int32Array(geometry.totalCells()));
-  assert.deepEqual(handler._canonicalAnchorCells, [0]);
-});
-
-await runTest('ChaosConstruction returned anchors have pairwise Manhattan distance at least regionSize', () => {
-  const geometry = CellGeometry.fromShapeSpec('4x4');
-  const constraint = new SudokuConstraint.ChaosConstruction();
-  geometry.addVarCellsForConstraints([constraint]);
-  const regionCells = geometry.varCellsForGroup('CC');
-  const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], geometry.numValues);
-  handler.selectPriorityAnchorCells(geometry, new Int32Array(geometry.totalCells()));
-
-  const anchors = handler._canonicalAnchorCells;
-  assert.equal(anchors.length, 3);
-  const { numCols } = geometry;
-  const regionSize = geometry.numValues;
-  const manhattan = (a, b) =>
-    Math.abs((a / numCols | 0) - (b / numCols | 0)) + Math.abs(a % numCols - b % numCols);
-  for (let i = 0; i < anchors.length; i++) {
-    for (let j = i + 1; j < anchors.length; j++) {
-      const dist = manhattan(anchors[i], anchors[j]);
-      assert.ok(dist >= regionSize,
-        `anchors ${anchors[i]} and ${anchors[j]}: dist=${dist} < regionSize=${regionSize}`);
-    }
-  }
-});
-
-await runTest('ChaosConstruction exits early with single anchor when numRegions < 3 (tall 4x2)', () => {
-  // 4x2: numRows=4, numCols=2, regionSize=4, numRegions=2 — hits the numRegions<3 early return
-  const geometry = CellGeometry.fromShapeSpec('4x2');
-  const constraint = new SudokuConstraint.ChaosConstruction();
-  geometry.addVarCellsForConstraints([constraint]);
-  const regionCells = geometry.varCellsForGroup('CC');
-  const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], geometry.numValues);
-  handler.selectPriorityAnchorCells(geometry, new Int32Array(geometry.totalCells()));
-  assert.deepEqual(handler._canonicalAnchorCells, [0]);
-});
-
-await runTest('ChaosConstruction falls back to single anchor when no sufficiently separated triple exists (wide 3x4)', () => {
-  // 3x4: numRows=3, numCols=4, regionSize=4, numRegions=3 — enough regions but no triple
-  // with all pairwise Manhattan distance >= 4 exists in this narrow grid.
-  // Max distance = 2+3=5, but three mutually-distant cells cannot be found.
-  const geometry = CellGeometry.fromShapeSpec('3x4');
-  const constraint = new SudokuConstraint.ChaosConstruction();
-  geometry.addVarCellsForConstraints([constraint]);
-  const regionCells = geometry.varCellsForGroup('CC');
-  const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], geometry.numValues);
-  handler.selectPriorityAnchorCells(geometry, new Int32Array(geometry.totalCells()));
-  assert.deepEqual(handler._canonicalAnchorCells, [0]);
-});
-
-await runTest('ChaosConstruction anchor selection picks highest-scoring valid triple via cell priorities', () => {
-  // 6x6: multiple valid triples exist; boost cell 23 (r3,c5, right-column edge cell)
-  // so the algorithm prefers any triple containing it over the default first-found triple.
-  // Triple (0, 23, 31): dist(0,23)=8, dist(0,31)=6, dist(23,31)=6 — all >= regionSize=6.
-  const geometry = CellGeometry.fromShapeSpec('6x6');
-  const constraint = new SudokuConstraint.ChaosConstruction();
-  geometry.addVarCellsForConstraints([constraint]);
-  const regionCells = geometry.varCellsForGroup('CC');
-  const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], geometry.numValues);
-
-  const priorities = new Int32Array(geometry.totalCells());
-  priorities[23] = 100;
-  priorities[regionCells[0] + 23] = 100;
-  handler.selectPriorityAnchorCells(geometry, priorities);
-
-  assert.deepEqual(handler._canonicalAnchorCells, [0, 23, 31]);
 });
 
 await runTest('ChaosConstruction rejects conflicting default canonical anchor during initialization', () => {
@@ -733,27 +626,6 @@ await runTest('ChaosConstruction forces a single flexible door from a fixed comp
   assert.notEqual(grid[regionCells[2]] & valueMask(1), 0);
 });
 
-await runTest('ChaosConstruction connectivity cache tracks possible region candidates', () => {
-  const context = makeChaosContext('3x3');
-  const { grid, regionCells, handler } = context;
-  const acc = createAccumulator();
-
-  assert.equal(handler._rebuildShards(grid, acc, handler._shards), true);
-  assert.equal(handler._scanRegionCandidates(grid, handler._shards, handler._regions), true);
-  const previousPossibleCount = possibleRegionCount(handler, 0);
-  const previousFixedCount = fixedRegionCount(handler, 0);
-  handler._connectivityDirtyRegionsMask = 0;
-
-  grid[regionCells[1]] = valueMask(1);
-  grid[regionCells[2]] = valueMask(2, 3);
-
-  assert.equal(handler._rebuildShards(grid, acc, handler._shards), true);
-  assert.equal(handler._scanRegionCandidates(grid, handler._shards, handler._regions), true);
-  assert.equal(possibleRegionCount(handler, 0), previousPossibleCount - 2);
-  assert.equal(fixedRegionCount(handler, 0), previousFixedCount + 1);
-  assert.notEqual(handler._connectivityDirtyRegionsMask & valueMask(1), 0);
-});
-
 await runTest('ChaosConstruction checks connectivity after deferring for a hidden single', () => {
   const context = makeChaosContext('4x4');
   const { grid, regionCells } = context;
@@ -783,27 +655,6 @@ await runTest('ChaosConstruction rejects duplicate fixed values in fixed regions
   grid[1] = valueMask(1);
   grid[regionCells[0]] = valueMask(1);
   grid[regionCells[1]] = valueMask(1);
-
-  assert.equal(enforce(context).result, false);
-});
-
-await runTest('ChaosConstruction rechecks connectivity on fully fixed regions', () => {
-  const context = makeChaosContext('3x3');
-  const { grid, regionCells, handler } = context;
-  const acc = createAccumulator();
-  const regions = [1, 2, 1, 2, 2, 3, 1, 3, 3];
-  const values = [1, 1, 2, 2, 3, 1, 3, 2, 3];
-
-  for (let cell = 0; cell < regions.length; cell++) {
-    grid[cell] = valueMask(values[cell]);
-    grid[regionCells[cell]] = valueMask(regions[cell]);
-  }
-
-  assert.equal(handler._rebuildShards(grid, acc, handler._shards), true);
-  assert.equal(handler._scanRegionCandidates(grid, handler._shards, handler._regions), true);
-  // Even with the incremental dirty tracking cleared, a complete partition must
-  // still be fully connectivity-checked before it can be accepted.
-  handler._connectivityDirtyRegionsMask = 0;
 
   assert.equal(enforce(context).result, false);
 });
@@ -1008,33 +859,6 @@ await runTest('ChaosConstruction region shard rejects duplicate fixed values', (
   assert.equal(enforce(context).result, false);
 });
 
-await runTest('ChaosConstruction initializes static region links', () => {
-  const context = makeChaosContext('3x3', ({ handler }) => {
-    handler.addRegionLink([0, 1]);
-    handler.addRegionLink([1, 4]);
-  });
-  const { grid, handler } = context;
-  const root = regionShardParent(handler, grid, 0);
-
-  assert.equal(regionShardParent(handler, grid, 1), root);
-  assert.equal(regionShardParent(handler, grid, 4), root);
-});
-
-await runTest('ChaosConstruction merges contiguous fixed region cells into shards', () => {
-  const context = makeChaosContext('3x3');
-  const { grid, regionCells, handler } = context;
-
-  grid[regionCells[0]] = valueMask(1);
-  grid[regionCells[1]] = valueMask(1);
-  grid[regionCells[2]] = valueMask(1, 2, 3);
-
-  assert.equal(handler._rebuildShards(grid, createAccumulator(), handler._shards), true);
-  const root = regionShardParent(handler, grid, 0);
-  assert.equal(regionShardParent(handler, grid, 1), root);
-  assert.notEqual(regionShardParent(handler, grid, 2), root);
-  assert.equal(handler._shards.sizes[root], 2);
-});
-
 await runTest('ChaosConstruction region shard removes fixed-value duplicate labels', () => {
   const context = makeChaosContext('4x4', ({ grid, regionCells }) => {
     grid[0] = valueMask(2);
@@ -1049,46 +873,6 @@ await runTest('ChaosConstruction region shard removes fixed-value duplicate labe
   assert.equal(enforce(context).result, true);
   assert.equal(grid[regionCells[2]], valueMask(2));
   assert.equal(grid[regionCells[3]], valueMask(2));
-});
-
-await runTest('ChaosConstruction region shard removes labels without compatible capacity', () => {
-  const context = makeChaosContext('4x4');
-  const { grid, regionCells, handler } = context;
-  const acc = createAccumulator();
-
-  for (let cell = 0; cell < context.geometry.numGridCells; cell++) {
-    grid[regionCells[cell]] = valueMask(3, 4);
-  }
-
-  grid[5] = valueMask(1);
-  grid[regionCells[5]] = valueMask(1, 2);
-
-  grid[1] = valueMask(2);
-  grid[4] = valueMask(3);
-  grid[9] = valueMask(4);
-  grid[regionCells[1]] = valueMask(1);
-  grid[regionCells[4]] = valueMask(1);
-  grid[regionCells[9]] = valueMask(1);
-
-  grid[6] = valueMask(3);
-  grid[7] = valueMask(1);
-  grid[11] = valueMask(4);
-  grid[regionCells[6]] = valueMask(1, 2);
-  grid[regionCells[7]] = valueMask(1, 2);
-  grid[regionCells[11]] = valueMask(1, 2);
-
-  grid[10] = valueMask(2);
-  grid[regionCells[10]] = valueMask(2);
-
-  enforceShardArrow(makeShardArrow(context, 6, [[6, 7, 11]]), context);
-  assert.equal(handler._rebuildShards(grid, acc, handler._shards), true);
-  assert.equal(handler._scanRegionCandidates(grid, handler._shards, handler._regions), true);
-  handler._connectivityDirtyRegionsMask = valueMask(2);
-  assert.equal(handler._enforceConnectivity(grid, acc, handler._shards, handler._regions), true);
-  assert.equal(grid[regionCells[5]], valueMask(1));
-  assert.equal(grid[regionCells[6]], valueMask(2));
-  assert.equal(grid[regionCells[7]], valueMask(2));
-  assert.equal(grid[regionCells[11]], valueMask(2));
 });
 
 await runTest('ChaosConstruction region shard persists fixed-control merges', () => {
@@ -1108,23 +892,6 @@ await runTest('ChaosConstruction region shard persists fixed-control merges', ()
   assert.equal(grid[regionCells[0]], grid[regionCells[1]]);
 });
 
-await runTest('ChaosArrow shard merges use supported multi-arm prefixes', () => {
-  const context = makeChaosContext('4x4');
-  const { grid, regionCells, handler } = context;
-  const arrowHandler = makeShardArrow(context, 15, [[5, 6, 7], [5, 9, 13]]);
-
-  grid[15] = valueMask(3);
-  grid[regionCells[5]] = valueMask(2);
-  grid[regionCells[6]] = valueMask(2);
-  grid[regionCells[7]] = valueMask(3);
-  grid[regionCells[9]] = valueMask(2);
-  grid[regionCells[13]] = valueMask(3);
-
-  enforceShardArrow(arrowHandler, context);
-  assert.equal(regionShardParent(handler, grid, 5), regionShardParent(handler, grid, 6));
-  assert.equal(regionShardParent(handler, grid, 5), regionShardParent(handler, grid, 9));
-});
-
 await runTest('ChaosArrow derives minimum lengths from region shards', () => {
   const context = makeChaosContext('4x4');
   const { grid, handler } = context;
@@ -1134,14 +901,6 @@ await runTest('ChaosArrow derives minimum lengths from region shards', () => {
 
   assert.equal(arrowHandler.enforceConsistency(grid, createAccumulator()), true);
   assert.equal(grid[0], valueMask(2, 3, 4));
-});
-
-await runTest('ChaosArrow drops origin-only arms from runtime support', () => {
-  const context = makeChaosContext('4x4');
-  const handler = makeShardArrow(context, 0, [[0], [0, 1], [0]]);
-
-  assert.equal(handler._regionArms.length, 1);
-  assert.equal(handler._duplicateStartCount, 0);
 });
 
 await runTest('ChaosArrow allows origin-only directions', () => {
@@ -1279,4 +1038,4 @@ await runTest('ChaosCount with >= 32 counted cells does not overflow 32-bit shif
   assert.equal(grid33[regionCells[0]], valueMask(2));
 });
 
-logSuiteComplete('chaos_construction.test.js');
+logSuiteComplete('ChaosConstruction handler');

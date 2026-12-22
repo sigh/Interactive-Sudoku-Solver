@@ -59,7 +59,9 @@ await runTest('DoppelgangerZero constructor accepts 3 state cells', () => {
 await runTest('v=1: excludes fixed value among var cells at indices > 255', () => {
   const numCells = 303;
   const geometry = makeShape();
-  geometry._varCellRegistry.addGroups([{ prefix: 'VT', count: numCells - geometry.numGridCells }]);
+  geometry.addVarCellsForConstraints([
+    { getVarCellGroups: () => [{ prefix: 'VT', count: numCells - geometry.numGridCells }] },
+  ]);
   const context = new GridTestContext({ geometry });
   const gridCell = 0;
   const stateCells = [300, 301, 302];

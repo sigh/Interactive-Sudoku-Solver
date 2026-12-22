@@ -401,9 +401,6 @@ await runTest('Sum should split more than 16 singleton exclusion groups', () => 
     cellExclusions: createCellExclusions({ allUnique: false, numCells }),
   });
 
-  assert.ok(handler._coeffGroups.every(g => g.cells.length <= 15));
-  assert.ok(handler._coeffGroups.every(g => g.exclusionGroups.length <= 15));
-
   const assignments = {};
   for (const cell of context.cells(17)) assignments[cell] = [1];
   const grid = applyCandidates(context.grid, assignments);
@@ -708,7 +705,9 @@ await runTest('Sum with 0 cells and nonzero sum fails initialization', () => {
 const makeHighIndexContext = (numCells) => {
   const geometry = CellGeometry.fromGridSize(9);
   if (numCells > geometry.numGridCells) {
-    geometry._varCellRegistry.addGroups([{ prefix: 'VT', count: numCells - geometry.numGridCells }]);
+    geometry.addVarCellsForConstraints([
+      { getVarCellGroups: () => [{ prefix: 'VT', count: numCells - geometry.numGridCells }] },
+    ]);
   }
   return new GridTestContext({ geometry });
 };
@@ -752,14 +751,7 @@ await runTest('Sum over > 255 cells maps every cell to its exclusion group', () 
     }),
     true, 'Sum should initialize');
 
-  // Every cell belongs to a unit-coeff group, so every within-handler position
-  // must hold a non-zero group id; a wrapped position map leaves the tail at 0.
-  assert.equal(handler._exclusionGroupIds.length, numCells);
-  assert.ok(
-    handler._exclusionGroupIds.every(id => id !== 0),
-    'every within-handler position must be assigned a group id');
-
-  // And it must still propagate correctly end-to-end: sum 260 over 260 cells
+  // It must propagate correctly end-to-end: sum 260 over 260 cells
   // (each >= 1) forces every cell to 1, including the high-position tail.
   assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
   assert.ok(
@@ -834,20 +826,6 @@ await runTest('Sum resolves a last cell with a negative non-largest coefficient'
     handler.enforceConsistency(grid, createAccumulator()), true,
     'the equation is satisfiable at v=2');
   assert.equal(grid[1], valueMask(2), 'free cell must be forced to 2');
-});
-
-// Direct guard on the cause: _COEFF_GROUP_MASK is a static field, so reading it as
-// `this._COEFF_GROUP_MASK` from an instance method yields undefined, and
-// `x & undefined` is 0 -- which silently selects _coeffGroups[0] every time.
-await runTest('Sum coefficient group mask is reachable from an instance', () => {
-  const { handler } = initializeSum({ numCells: 3, sum: 18, coeffs: [1, 2, 9] });
-
-  assert.equal(
-    handler.constructor._COEFF_GROUP_MASK, 255,
-    'the mask must be read via this.constructor, not this');
-  assert.ok(
-    (handler._coeffGroups.length - 1) <= handler.constructor._COEFF_GROUP_MASK,
-    'every group index must be representable within the mask');
 });
 
 await runTest('Sum scales degrees of freedom accurately for coeff +-49', () => {

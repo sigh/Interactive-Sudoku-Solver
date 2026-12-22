@@ -20,7 +20,9 @@ const makeNfaContext = (numCells, numValues, stateSlack = 256) => {
   const cols = Math.min(numCells, numValues);
   const geometry = CellGeometry.fromGridSize(1, cols, numValues);
   if (numCells > cols) {
-    geometry._varCellRegistry.addGroups([{ prefix: 'VN', count: numCells - cols }]);
+    geometry.addVarCellsForConstraints([
+      { getVarCellGroups: () => [{ prefix: 'VN', count: numCells - cols }] },
+    ]);
   }
   return new GridTestContext({ geometry, stateSlack });
 };

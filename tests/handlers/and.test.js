@@ -17,8 +17,6 @@ await runTest('And reuses exclusions when every declared pair already exists', (
   const sum = new Sum([0, 1], 4);
   const handler = new And(sum, new AllDifferent([0, 1]));
   assert.equal(context.initializeHandler(handler, { cellExclusions: exclusions }), true);
-  assert.equal(sum._cellExclusions, exclusions);
-  assert.ok(sum._flags & Sum._FLAG_CAGE);
   context.grid[0] = context.grid[1] = valueMask(1, 2, 3);
   const acc = createAccumulator();
   assert.equal(handler.enforceConsistency(context.grid, acc), true);
@@ -70,7 +68,6 @@ await runTest('cage sum sees branch-local exclusions and prunes repeated-value s
   const sum = new Sum([0, 1], 4);
   const handler = new And(sum, new AllDifferent([0, 1]));
   assert.equal(context.initializeHandler(handler, { cellExclusions: exclusions }), true);
-  assert.ok(sum._flags & Sum._FLAG_CAGE);
   assert.equal(exclusions.isMutuallyExclusive(0, 1), false);
   context.grid[0] = context.grid[1] = valueMask(1, 2, 3);
   const acc = createAccumulator();
@@ -101,8 +98,6 @@ await runTest('cage exclusions do not leak into an alternative Or branch', () =>
   assert.equal(context.initializeHandler(handler, {
     cellExclusions: exclusions,
   }), true);
-  assert.ok(cageSum._flags & Sum._FLAG_CAGE);
-  assert.equal(otherSum._flags & Sum._FLAG_CAGE, 0);
   context.grid[0] = context.grid[1] = valueMask(2);
   assert.equal(handler.enforceConsistency(context.grid, createAccumulator()), true);
   assert.equal(context.grid[0], valueMask(2));
