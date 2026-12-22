@@ -62,6 +62,11 @@ const makeController = () => {
     setEstimateMode: recorder(displayCalls, 'setEstimateMode'),
     clear: () => { },
   };
+  controller._stateHistory = {
+    add: () => { },
+    setEstimateMode: () => { },
+    clear: () => { },
+  };
   controller._solutionDisplay = { setSolution: recorder(displayCalls, 'solution') };
   controller._chaosRegionBorderDisplay = { setSolution: () => { } };
   controller._yinYangShadingDisplay = { setSolution: () => { } };

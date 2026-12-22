@@ -9,17 +9,10 @@ const {
 } = await import('../util.js' + self.VERSION_PARAM);
 
 export class SolverStateDisplay {
-  constructor(bottomDrawer) {
-    this._elements = {
-      progressContainer: document.getElementById('progress-container'),
-      stateOutput: document.getElementById('state-output'),
-      progressBar: document.getElementById('solve-progress'),
-      progressPercentage: document.getElementById('solve-percentage'),
-      solveStatus: document.getElementById('solve-status'),
-    };
+  constructor(elements) {
+    this._elements = elements;
 
     this._setUpStateOutput();
-    this._stateHistory = new StateHistoryDisplay(bottomDrawer);
     this._isEstimateMode = false;
 
     this._lazyUpdateState = deferUntilAnimationFrame(
@@ -62,14 +55,10 @@ export class SolverStateDisplay {
 
   setState(state) {
     this._lazyUpdateState(state);
-    // Don't update state history lazily, as that will cause gaps when
-    // the window is not active.
-    this._stateHistory.add(state);
   }
 
   setEstimateMode(isEstimateMode) {
     this._isEstimateMode = isEstimateMode;
-    this._stateHistory.setEstimateMode(isEstimateMode);
     this._stateVars['estimatedSolutions'].parentNode.style.display =
       isEstimateMode ? 'block' : 'none';
     this._stateVars['estimateSamples'].parentNode.style.display =
@@ -90,7 +79,6 @@ export class SolverStateDisplay {
     this._elements.progressBar.setAttribute('value', 0);
     this._elements.progressPercentage.textContent = '';
     this.setSolveStatus(false, '');
-    this._stateHistory.clear();
   }
 
   _displayStateVariables(state) {
@@ -235,10 +223,11 @@ export class StateHistoryDisplay {
   MAX_NUM_STATES = 1000;
   TAB_ID = 'stats';
 
-  constructor(bottomDrawer) {
+  constructor(bottomDrawer, { toggle, container }) {
     this._bottomDrawer = bottomDrawer;
+    this._toggle = toggle;
+    this._statsContainer = container;
     this._states = [];
-    this._statsContainer = null;
     this._statsInitPromise = null;
     this._visible = false;
     this._isEstimateMode = false;
@@ -345,7 +334,7 @@ export class StateHistoryDisplay {
   }
 
   _setUpChartToggle() {
-    const toggle = document.getElementById('show-stats-charts-input');
+    const toggle = this._toggle;
     autoSaveField(toggle);
 
     const setVisible = async (visible) => {
@@ -375,7 +364,6 @@ export class StateHistoryDisplay {
   async _initStatsContainer() {
     if (this._statsInitPromise) return this._statsInitPromise;
 
-    this._statsContainer ||= document.getElementById('stats-container');
     const container = this._statsContainer;
 
     this._statsInitPromise = (async () => {

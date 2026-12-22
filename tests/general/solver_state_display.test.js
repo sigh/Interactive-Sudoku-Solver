@@ -2,24 +2,28 @@ import assert from 'node:assert/strict';
 
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, runTestCases, logSuiteComplete } from '../helpers/test_runner.js';
-import { installFakeRaf, makeFakeDocument } from '../helpers/mock_dom.js';
+import { installFakeRaf, makeFakeDocument, makeStorage } from '../helpers/mock_dom.js';
 
 ensureGlobalEnvironment({ needWindow: true, documentValue: makeFakeDocument() });
 
 const { pending, runFrames } = installFakeRaf();
 
-const storage = new Map();
-globalThis.sessionStorage = {
-  getItem: (k) => storage.get(k) ?? null,
-  setItem: (k, v) => storage.set(k, String(v)),
-};
+const storage = makeStorage();
+globalThis.sessionStorage = storage;
 
 const { SolverStateDisplay, StateHistoryDisplay } = await import('../../js/ui/solver_state_display.js');
 
-// A display with the stats charts closed, so no chart library loads.
-const makeDisplay = () => new SolverStateDisplay({
-  openTab() { }, closeTab() { }, onTabClose() { },
-});
+const makeDisplay = () => {
+  const elements = {
+    progressContainer: document.createElement('div'),
+    stateOutput: document.createElement('div'),
+    progressBar: document.createElement('progress'),
+    progressPercentage: document.createElement('span'),
+    solveStatus: document.createElement('span'),
+  };
+  const display = new SolverStateDisplay(elements);
+  return { display, ...elements };
+};
 
 // A solver state, as the worker sends it.
 const makeState = ({ counters = {}, ...rest } = {}) => ({
@@ -37,54 +41,54 @@ const show = (display, state) => {
 };
 
 // The row of the state output with this label, and the value it shows.
-const row = (display, label) => display._elements.stateOutput.children
+const row = (stateOutput, label) => stateOutput.children
   .find(r => r.children[1].textContent === label);
-const value = (display, label) => row(display, label).children[0].textContent;
+const value = (stateOutput, label) => row(stateOutput, label).children[0].textContent;
 
 // ============================================================================
 // Solve status
 // ============================================================================
 
 await runTest('setSolveStatus shows the method label while solving', () => {
-  const display = makeDisplay();
+  const { display, solveStatus } = makeDisplay();
   display.setSolveStatus(true, 'solveAllPossibilities');
-  assert.equal(display._elements.solveStatus.textContent, 'Solving');
+  assert.equal(solveStatus.textContent, 'Solving');
 
   display.setSolveStatus(true, 'countSolutions');
-  assert.equal(display._elements.solveStatus.textContent, 'Counting');
+  assert.equal(solveStatus.textContent, 'Counting');
 });
 
 await runTest('setSolveStatus clears the label when the solve stops', () => {
-  const display = makeDisplay();
+  const { display, solveStatus } = makeDisplay();
   display.setSolveStatus(true, 'solveAllPossibilities');
   // Normal completion reports (false, <real method>), not 'terminate'.
   display.setSolveStatus(false, 'solveAllPossibilities');
-  assert.equal(display._elements.solveStatus.textContent, '',
+  assert.equal(solveStatus.textContent, '',
     'label must not linger after the solve completes');
 });
 
 await runTest('setSolveStatus shows no label for methods without one', () => {
-  const display = makeDisplay();
+  const { display, solveStatus } = makeDisplay();
   // 'init' is not in the status map; it must not render as "undefined".
   display.setSolveStatus(true, 'init');
-  assert.equal(display._elements.solveStatus.textContent, '');
+  assert.equal(solveStatus.textContent, '');
   // 'nthStep' maps to an intentional empty label.
   display.setSolveStatus(true, 'nthStep');
-  assert.equal(display._elements.solveStatus.textContent, '');
+  assert.equal(solveStatus.textContent, '');
 });
 
 await runTest('setSolveStatus shows Aborted with the error class on terminate', () => {
-  const display = makeDisplay();
+  const { display, solveStatus, progressContainer } = makeDisplay();
   display.setSolveStatus(false, 'terminate');
-  assert.equal(display._elements.solveStatus.textContent, 'Aborted');
-  assert.ok(display._elements.progressContainer.classList.contains('solver-status-error'));
+  assert.equal(solveStatus.textContent, 'Aborted');
+  assert.ok(progressContainer.classList.contains('solver-status-error'));
 });
 
 await runTest('setSolveStatus clears the error class when solving resumes', () => {
-  const display = makeDisplay();
+  const { display, progressContainer } = makeDisplay();
   display.setSolveStatus(false, 'terminate');
   display.setSolveStatus(true, 'solveAllPossibilities');
-  assert.ok(!display._elements.progressContainer.classList.contains('solver-status-error'));
+  assert.ok(!progressContainer.classList.contains('solver-status-error'));
 });
 
 // ============================================================================
@@ -92,50 +96,49 @@ await runTest('setSolveStatus clears the error class when solving resumes', () =
 // ============================================================================
 
 await runTest('counters are shown in groups of three digits', () => {
-  const display = makeDisplay();
+  const { display, stateOutput } = makeDisplay();
   show(display, makeState({ counters: { guesses: 1234567, valuesTried: 12 } }));
 
-  assert.equal(value(display, 'Guesses'), '1234567');
-  const gaps = row(display, 'Guesses').children[0].children
+  assert.equal(value(stateOutput, 'Guesses'), '1234567');
+  const gaps = row(stateOutput, 'Guesses').children[0].children
     .filter(n => n.classList?.contains('number-gap'));
   assert.equal(gaps.length, 2);
-  assert.equal(value(display, 'Values tried'), '12');
+  assert.equal(value(stateOutput, 'Values tried'), '12');
 });
 
 await runTest('the solution count has + until the search is complete', () => {
-  const display = makeDisplay();
+  const { display, stateOutput } = makeDisplay();
   show(display, makeState({ counters: { solutions: 3 } }));
-  assert.equal(value(display, 'Solutions'), '3+');
+  assert.equal(value(stateOutput, 'Solutions'), '3+');
 
   show(display, makeState({ counters: { solutions: 3, branchesIgnored: 0.5 }, done: true }));
-  assert.equal(value(display, 'Solutions'), '3+', 'parts of the search were skipped');
+  assert.equal(value(stateOutput, 'Solutions'), '3+', 'parts of the search were skipped');
 
   show(display, makeState({ counters: { solutions: 3 }, done: true }));
-  assert.equal(value(display, 'Solutions'), '3');
+  assert.equal(value(stateOutput, 'Solutions'), '3');
 });
 
 await runTest('the search explored is a percentage, 100% once complete', () => {
-  const display = makeDisplay();
+  const { display, stateOutput } = makeDisplay();
   show(display, makeState({ counters: { progressRatio: 0.123456 } }));
-  assert.equal(value(display, 'Search space explored'), '12.3%');
+  assert.equal(value(stateOutput, 'Search space explored'), '12.3%');
 
   show(display, makeState({ counters: { progressRatio: 0.99 }, done: true }));
-  assert.equal(value(display, 'Search space explored'), '100%');
+  assert.equal(value(stateOutput, 'Search space explored'), '100%');
 });
 
 await runTest('setup time and runtime are formatted', () => {
-  const display = makeDisplay();
+  const { display, stateOutput } = makeDisplay();
   show(display, makeState({ timeMs: 1500 }));
-  assert.equal(value(display, 'Puzzle setup time'), '?');
-  assert.equal(value(display, 'Runtime'), '1.50 s');
+  assert.equal(value(stateOutput, 'Puzzle setup time'), '?');
+  assert.equal(value(stateOutput, 'Runtime'), '1.50 s');
 
   show(display, makeState({ puzzleSetupTime: 12 }));
-  assert.equal(value(display, 'Puzzle setup time'), '12.0 ms');
+  assert.equal(value(stateOutput, 'Puzzle setup time'), '12.0 ms');
 });
 
 await runTest('the progress bar counts skipped branches, and is full when done', () => {
-  const display = makeDisplay();
-  const { progressBar, progressPercentage } = display._elements;
+  const { display, progressBar, progressPercentage } = makeDisplay();
 
   show(display, makeState({ counters: { progressRatio: 0.2, branchesIgnored: 0.1 } }));
   assert.equal(progressBar.getAttribute('value'), 0.2 + 0.1);
@@ -147,18 +150,18 @@ await runTest('the progress bar counts skipped branches, and is full when done',
 });
 
 await runTest('estimate mode shows the estimate rows instead of the search rows', () => {
-  const display = makeDisplay();
-  const shown = (label) => row(display, label).style.display;
+  const { display, stateOutput, progressPercentage } = makeDisplay();
+  const shown = (label) => row(stateOutput, label).style.display;
 
   display.setEstimateMode(true);
   assert.deepEqual(
     ['Estimated solutions', 'Estimate samples', 'Solutions', 'Search space explored'].map(shown),
     ['block', 'block', 'none', 'none']);
-  assert.equal(display._elements.progressPercentage.style.display, 'none');
+  assert.equal(progressPercentage.style.display, 'none');
 
   // The progress bar is left alone while estimating.
   show(display, makeState({ counters: { progressRatio: 0.5 } }));
-  assert.equal(display._elements.progressPercentage.textContent, '');
+  assert.equal(progressPercentage.textContent, '');
 
   display.setEstimateMode(false);
   assert.deepEqual(
@@ -167,26 +170,26 @@ await runTest('estimate mode shows the estimate rows instead of the search rows'
 });
 
 await runTest('clear empties the output and the progress', () => {
-  const display = makeDisplay();
+  const { display, stateOutput, progressBar, progressPercentage, solveStatus } = makeDisplay();
   show(display, makeState({ counters: { guesses: 5, progressRatio: 0.5 } }));
   display.setSolveStatus(true, 'countSolutions');
 
   display.clear();
-  assert.equal(value(display, 'Guesses'), '');
-  assert.equal(display._elements.progressBar.getAttribute('value'), 0);
-  assert.equal(display._elements.progressPercentage.textContent, '');
-  assert.equal(display._elements.solveStatus.textContent, '');
+  assert.equal(value(stateOutput, 'Guesses'), '');
+  assert.equal(progressBar.getAttribute('value'), 0);
+  assert.equal(progressPercentage.textContent, '');
+  assert.equal(solveStatus.textContent, '');
 });
 
 await runTest('clear cancels a pending state update frame', () => {
-  const display = makeDisplay();
+  const { display, stateOutput, progressBar, progressPercentage } = makeDisplay();
   display.setState(makeState({ counters: { guesses: 42, progressRatio: 0.5 } }));
   display.clear();
   runFrames();
 
-  assert.equal(value(display, 'Guesses'), '');
-  assert.equal(display._elements.progressBar.getAttribute('value'), 0);
-  assert.equal(display._elements.progressPercentage.textContent, '');
+  assert.equal(value(stateOutput, 'Guesses'), '');
+  assert.equal(progressBar.getAttribute('value'), 0);
+  assert.equal(progressPercentage.textContent, '');
 });
 
 // ============================================================================
@@ -194,7 +197,7 @@ await runTest('clear cancels a pending state update frame', () => {
 // ============================================================================
 
 await runTest('estimate renders with ~ and scientific notation when sampled', () => {
-  const display = makeDisplay();
+  const { display } = makeDisplay();
   const container = document.createElement('span');
   display._renderSolutionEstimate(container, { solutions: 3.2e9, exact: false });
   assert.equal(container.textContent, '~3.200×109');
@@ -202,7 +205,7 @@ await runTest('estimate renders with ~ and scientific notation when sampled', ()
 });
 
 await runTest('estimate renders as a plain count when exact', () => {
-  const display = makeDisplay();
+  const { display } = makeDisplay();
   const container = document.createElement('span');
   display._renderSolutionEstimate(container, { solutions: 28200, exact: true });
   assert.equal(container.textContent, '28200');
@@ -217,16 +220,16 @@ await runTestCases('estimate display respects known solutions', [
   ['exact zero stays exact', 0, true, 0, '0'],
   ['exact one stays exact', 1, true, 100, '1'],
 ], (solutions, exact, discoveries, expected) => {
-  const display = makeDisplay();
+  const { display, stateOutput } = makeDisplay();
   const estimate = { solutions, exact, samples: 1 };
   show(display, makeState({ counters: { solutions: discoveries }, estimate }));
-  assert.equal(value(display, 'Estimated solutions'), expected);
+  assert.equal(value(stateOutput, 'Estimated solutions'), expected);
   assert.equal(estimate.solutions, solutions, 'rendering must not change the raw estimate');
 });
 
 await runTest('batched state snapshots render the final exact estimate', () => {
-  const display = makeDisplay();
-  const estimated = () => value(display, 'Estimated solutions');
+  const { display, stateOutput } = makeDisplay();
+  const estimated = () => value(stateOutput, 'Estimated solutions');
 
   show(display, makeState({ estimate: { solutions: 0, samples: 1, exact: false } }));
   assert.equal(estimated(), '~0');
@@ -249,27 +252,29 @@ await runTest('batched state snapshots render the final exact estimate', () => {
 });
 
 await runTest('large numbers roll the exponent over when rounding hits 10', () => {
-  const display = makeDisplay();
+  const { display } = makeDisplay();
   const container = document.createElement('span');
   display._renderLargeNumber(container, 9999999);
   assert.equal(container.textContent, '1.000×107');
 });
 
-await runTest('StateHistoryDisplay compresses bursts after a long gap', () => {
-  const history = new StateHistoryDisplay({
-    openTab() { }, closeTab() { }, onTabClose() { },
-  });
-  history.MAX_NUM_STATES = 20;
+// ============================================================================
+// StateHistoryDisplay
+// ============================================================================
 
-  // One point at t=0, a long pause to t=100s, then a tight burst.
-  history.add(makeState({ timeMs: 0 }));
-  for (let i = 0; i < 40; i++) {
-    history.add(makeState({ timeMs: 100_000 + i * 10 }));
-  }
-
-  assert.ok(history._states.length <= history.MAX_NUM_STATES);
-  assert.equal(history._states.at(-1).timeMs, 100.39);
-});
+const makeDrawer = () => {
+  const opened = [];
+  const closed = [];
+  let onClose = null;
+  return {
+    openTab(id) { opened.push(id); },
+    closeTab(id) { closed.push(id); },
+    onTabClose(_id, cb) { onClose = cb; },
+    opened,
+    closed,
+    closeFromDrawer() { onClose?.(); },
+  };
+};
 
 const makeFakeChart = (ctx, config) => {
   ctx.offsetParent = {};
@@ -290,51 +295,38 @@ const makeFakeChart = (ctx, config) => {
   return chart;
 };
 
-const withStatsDom = async (createChart, fn) => {
-  const origDocument = globalThis.document;
-  const origChart = globalThis.Chart;
-  storage.delete('show-stats-charts-input');
-  const doc = makeFakeDocument();
-  const toggle = doc.createElement('input');
+const makeHistory = ({ createChart } = {}) => {
+  storage.clear();
+  const toggle = document.createElement('input');
   toggle.id = 'show-stats-charts-input';
-  const container = doc.createElement('div');
-  container.id = 'stats-container';
-  const loadingNotice = doc.createElement('div');
+  const container = document.createElement('div');
+  const loadingNotice = document.createElement('div');
   loadingNotice.className = 'loading-notice notice-info';
-  const lazyBody = doc.createElement('div');
+  const lazyBody = document.createElement('div');
   lazyBody.className = 'lazy-body';
   lazyBody.hidden = true;
   container.append(loadingNotice, lazyBody);
-  doc.body.append(toggle, container);
-  globalThis.document = doc;
+
+  const drawer = makeDrawer();
+  const history = new StateHistoryDisplay(drawer, { toggle, container });
+  return { history, toggle, container, loadingNotice, lazyBody, drawer };
+};
+
+const withFakeChart = async (createChart, fn) => {
+  const origChart = globalThis.Chart;
   globalThis.Chart = class FakeChart {
     constructor(ctx, config) { return createChart(ctx, config); }
     static Ticks = { formatters: { numeric: (v) => String(v) } };
   };
-  const opened = [];
-  const closed = [];
-  let onClose = null;
-  const drawer = {
-    openTab(id) { opened.push(id); },
-    closeTab(id) { closed.push(id); },
-    onTabClose(_id, cb) { onClose = cb; },
-    opened,
-    closed,
-    closeFromDrawer() { onClose?.(); },
-  };
   try {
-    const history = new StateHistoryDisplay(drawer);
-    await fn({ history, toggle, drawer, loadingNotice, lazyBody });
+    await fn(makeHistory());
   } finally {
     globalThis.Chart = origChart;
-    globalThis.document = origDocument;
   }
 };
 
 await runTest('StateHistoryDisplay maps state fields and defaults missing estimates', () => {
-  const history = new StateHistoryDisplay({
-    openTab() { }, closeTab() { }, onTabClose() { },
-  });
+  const { history } = makeHistory();
 
   history.add(makeState({
     timeMs: 2500,
@@ -372,10 +364,22 @@ await runTest('StateHistoryDisplay maps state fields and defaults missing estima
   ]);
 });
 
+await runTest('StateHistoryDisplay compresses bursts after a long gap', () => {
+  const { history } = makeHistory();
+  history.MAX_NUM_STATES = 20;
+
+  // One point at t=0, a long pause to t=100s, then a tight burst.
+  history.add(makeState({ timeMs: 0 }));
+  for (let i = 0; i < 40; i++) {
+    history.add(makeState({ timeMs: 100_000 + i * 10 }));
+  }
+
+  assert.ok(history._states.length <= history.MAX_NUM_STATES);
+  assert.equal(history._states.at(-1).timeMs, 100.39);
+});
+
 await runTest('StateHistoryDisplay compresses uniformly, throttles in place, and clears in place', () => {
-  const history = new StateHistoryDisplay({
-    openTab() { }, closeTab() { }, onTabClose() { },
-  });
+  const { history } = makeHistory();
   const statesRef = history._states;
   history.MAX_NUM_STATES = 20;
 
@@ -410,7 +414,7 @@ await runTest('StateHistoryDisplay compresses uniformly, throttles in place, and
 
 await runTest('StateHistoryDisplay setEstimateMode toggles chart containers before and after init', async () => {
   const charts = [];
-  await withStatsDom((ctx, config) => {
+  await withFakeChart((ctx, config) => {
     const chart = makeFakeChart(ctx, config);
     charts.push(chart);
     return chart;
@@ -457,7 +461,7 @@ await runTestCases('StateHistoryDisplay._formatTooltipLabel formats values by ma
 
 await runTest('StateHistoryDisplay synchronizes tooltips across visible charts only', async () => {
   const charts = [];
-  await withStatsDom((ctx, config) => {
+  await withFakeChart((ctx, config) => {
     const chart = makeFakeChart(ctx, config);
     charts.push(chart);
     return chart;
@@ -517,7 +521,7 @@ await runTest('StateHistoryDisplay synchronizes tooltips across visible charts o
 
 await runTest('StateHistoryDisplay toggle reuses charts, cancels pending updates, and syncs drawer close', async () => {
   let created = 0;
-  await withStatsDom((ctx, config) => {
+  await withFakeChart((ctx, config) => {
     created++;
     return makeFakeChart(ctx, config);
   }, async ({ history, toggle, drawer }) => {
@@ -555,7 +559,7 @@ await runTest('StateHistoryDisplay toggle reuses charts, cancels pending updates
 
 await runTest('StateHistoryDisplay clear updates visible charts and clears active tooltip', async () => {
   const charts = [];
-  await withStatsDom((ctx, config) => {
+  await withFakeChart((ctx, config) => {
     const chart = makeFakeChart(ctx, config);
     charts.push(chart);
     return chart;
@@ -585,7 +589,7 @@ await runTest('StateHistoryDisplay clear updates visible charts and clears activ
 
 await runTest('StateHistoryDisplay retries chart initialization after a load error', async () => {
   let shouldThrow = true;
-  await withStatsDom((ctx, config) => {
+  await withFakeChart((ctx, config) => {
     if (shouldThrow) throw new Error('boom');
     return makeFakeChart(ctx, config);
   }, async ({ history, loadingNotice, lazyBody }) => {

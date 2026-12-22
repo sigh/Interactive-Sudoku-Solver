@@ -15,7 +15,7 @@ const {
   CellValueDisplay,
 } = await import('./display.js' + self.VERSION_PARAM);
 const { toShortSolution } = await import('../sudoku_parser.js' + self.VERSION_PARAM);
-const { SolverStateDisplay } = await import('./solver_state_display.js' + self.VERSION_PARAM);
+const { SolverStateDisplay, StateHistoryDisplay } = await import('./solver_state_display.js' + self.VERSION_PARAM);
 const {
   SolverRunner,
   Modes,
@@ -181,7 +181,17 @@ export class SolutionController {
     }, bottomDrawer);
     constraintManager.addReshapeListener(this._flameGraphManager);
 
-    this._stateDisplay = new SolverStateDisplay(bottomDrawer);
+    this._stateDisplay = new SolverStateDisplay({
+      progressContainer: document.getElementById('progress-container'),
+      stateOutput: document.getElementById('state-output'),
+      progressBar: document.getElementById('solve-progress'),
+      progressPercentage: document.getElementById('solve-percentage'),
+      solveStatus: document.getElementById('solve-status'),
+    });
+    this._stateHistory = new StateHistoryDisplay(bottomDrawer, {
+      toggle: document.getElementById('show-stats-charts-input'),
+      container: document.getElementById('stats-container'),
+    });
     constraintManager.addReshapeListener(this._solutionDisplay);
     constraintManager.addReshapeListener(this._chaosRegionBorderDisplay);
     constraintManager.addReshapeListener(this._yinYangShadingDisplay);
@@ -383,6 +393,9 @@ export class SolutionController {
       stateHandler: (state) => {
         this._searchComplete = state.done;
         this._stateDisplay.setState(state);
+        // Don't update state history lazily, as that will cause gaps when
+        // the window is not active.
+        this._stateHistory.add(state);
       },
       statusHandler: (isSolving, method) => this._solveStatusChanged(isSolving, method),
       onError: (error) => {
@@ -433,6 +446,7 @@ export class SolutionController {
     this._displayContainer.toggleLayoutView(isLayoutMode);
     const isEstimateMode = mode === Modes.ESTIMATE_SOLUTIONS.NAME;
     this._stateDisplay.setEstimateMode(isEstimateMode);
+    this._stateHistory.setEstimateMode(isEstimateMode);
 
     // Show candidate support threshold input only for all-possibilities mode.
     const isAllPossibilitiesMode = mode === Modes.ALL_POSSIBILITIES.NAME;
@@ -459,6 +473,7 @@ export class SolutionController {
     this._yinYangShadingDisplay.setSolution();
     this._diffDisplay.clear();
     this._stateDisplay.clear();
+    this._stateHistory.clear();
     this._debugManager.clear();
     this._flameGraphManager.clear();
     this._showIterationControls(false);
