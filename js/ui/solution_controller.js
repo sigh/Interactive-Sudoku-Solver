@@ -148,7 +148,7 @@ export class SolutionController {
 
     this._diffDisplay = new CellValueDisplay(
       displayContainer.getNewGroup('diff-group'),
-      null, displayContainer.getCellPositioner());
+      displayContainer.getCellPositioner());
     constraintManager.addReshapeListener(this._diffDisplay);
 
     this._solutionDisplay = new SolutionDisplay(

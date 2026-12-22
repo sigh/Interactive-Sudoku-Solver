@@ -7,7 +7,7 @@ import { FakeElement, makeFakeDocument } from '../helpers/mock_dom.js';
 ensureGlobalEnvironment({ needWindow: true, documentValue: makeFakeDocument() });
 
 const { Chaos, CustomLine, ConstraintDisplay } = await import('../../js/ui/constraint_display.js');
-const { DisplayContainer, DisplayItem } = await import('../../js/ui/display.js');
+const { DisplayContainer, DisplayItem, CellPositioner } = await import('../../js/ui/display.js');
 const { CellGeometry } = await import('../../js/cell_geometry.js');
 const { SudokuConstraint } = await import('../../js/sudoku_constraint.js');
 const { SudokuParser } = await import('../../js/sudoku_parser.js');
@@ -783,6 +783,37 @@ await runTest('clear uncovers every given', () => {
   assert.equal(mask.children[0].getAttribute('fill'), 'white');
 });
 
+await runTest('two ConstraintDisplay instances own independent givens masks', () => {
+  const first = makeDisplay();
+  const maskA = first.svg.children.find(c => c.tagName === 'mask');
+  const rootB = document.createElement('div');
+  document.body.append(rootB);
+  const containerB = new DisplayContainer(rootB);
+  const inputB = makeInputManager();
+  const secondDisplay = new ConstraintDisplay(inputB, containerB);
+  containerB.reshape(first.geometry);
+  secondDisplay.reshape(first.geometry);
+  const maskB = rootB.firstChild.children.find(c => c.tagName === 'mask');
+
+  assert.notEqual(maskA, maskB);
+
+  const givenConstraintA = parse('.~R1C1_5')[0];
+  const [itemA] = first.draw(givenConstraintA);
+  assert.equal(maskA.children.length, 2);
+  assert.equal(maskB.children.length, 1);
+
+  secondDisplay.drawConstraint(parse('.~R2C2_3')[0]);
+  assert.equal(maskA.children.length, 2);
+  assert.equal(maskB.children.length, 2);
+
+  secondDisplay.clear();
+  assert.equal(maskA.children.length, 2);
+  assert.equal(maskB.children.length, 1);
+
+  first.display.removeConstraint(givenConstraintA, itemA);
+  assert.equal(maskA.children.length, 1);
+});
+
 // ============================================================================
 // Chaos
 // ============================================================================
@@ -797,13 +828,14 @@ const makeChaosGeometry = () => {
   return geometry;
 };
 
-// Grid-only cell centres are enough for the arm-direction geometry.
-const cellPositioner = {
-  cellCenter: (i) => [(i % 9) * 10 + 5, ((i / 9) | 0) * 10 + 5],
+const makePositioner = (geometry) => {
+  const positioner = new CellPositioner();
+  positioner.reshape(geometry);
+  return positioner;
 };
 
 const makeChaos = (geometry) => {
-  const display = new Chaos(new FakeElement('g'), cellPositioner);
+  const display = new Chaos(new FakeElement('g'), makePositioner(geometry));
   display.reshape(geometry);
   return display;
 };
@@ -857,8 +889,9 @@ await runTest('a chaos count outlines its region cells', () => {
 // An NFA segment may be empty (its separator is still a symbol consumed by the
 // automaton); a zero-point group draws nothing rather than throwing.
 await runTest('CustomLine.makeIcon: an empty NFA segment draws nothing', () => {
-  const display = new CustomLine(new FakeElement('g'), cellPositioner);
-  display.reshape(CellGeometry.fromGridSize(9));
+  const geometry = CellGeometry.fromGridSize(9);
+  const display = new CustomLine(new FakeElement('g'), makePositioner(geometry));
+  display.reshape(geometry);
   const constraint = new SudokuConstraint.NFA('ENC', 'n', [], ['R1C1', 'R1C2']);
 
   const icon = display.makeIcon(constraint, SudokuConstraint.NFA.DISPLAY_CONFIG);

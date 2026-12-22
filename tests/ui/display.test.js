@@ -22,8 +22,8 @@ Object.defineProperty(navigator, 'clipboard', {
 
 const {
   GridDisplay, BorderDisplay, VarCellDisplay, YinYangShadingDisplay, CellPositioner,
-  CellValueDisplay, SolutionDisplay, ColorPicker, DisplayContainer, InfoTextDisplay,
-  ChaosRegionBorderDisplay, DisplayItem,
+  CellValueRenderer, CellValueDisplay, SolutionDisplay, ColorPicker, DisplayContainer,
+  InfoTextDisplay, ChaosRegionBorderDisplay, DisplayItem, makeRegionBorder,
 } = await import('../../js/ui/display.js');
 const { CellGeometry } = await import('../../js/cell_geometry.js');
 const { SudokuConstraint } = await import('../../js/sudoku_constraint.js');
@@ -45,6 +45,18 @@ const position = (e) => [e.getAttribute('x'), e.getAttribute('y')];
 // ============================================================================
 // Grid lines
 // ============================================================================
+
+await runTest('DisplayItem applies grid offset and makeRegionBorder works standalone', () => {
+  const svg = new FakeElement('g');
+  new DisplayItem(svg);
+  assert.equal(
+    svg.getAttribute('transform'),
+    `translate(${DisplayItem.SVG_PADDING},${DisplayItem.SVG_PADDING})`);
+
+  const border = makeRegionBorder(
+    new Set([0]), GRID_4x4, positionerFor(GRID_4x4), /* cornerCut= */ true);
+  assert.equal(border.children.length, 4);
+});
 
 await runTest('GridDisplay draws the cell lines in its style', () => {
   const svg = new FakeElement('g');
@@ -75,7 +87,7 @@ await runTest('BorderDisplay draws the border, with an optional fill', () => {
 
 const makeValueDisplay = (geometry, valueFn) => {
   const display = new CellValueDisplay(
-    new FakeElement('g'), valueFn, positionerFor(geometry));
+    new FakeElement('g'), positionerFor(geometry), valueFn);
   display.reshape(geometry);
   return display;
 };
@@ -132,6 +144,27 @@ const makeSolutionDisplay = (geometry = CellGeometry.fromGridSize(4)) => {
 };
 
 const SOLVED_4x4 = [1, 2, 3, 4, 3, 4, 1, 2, 2, 1, 4, 3, 4, 3, 2, 1];
+
+await runTest('CellValueRenderer renders standalone without an SVG group or positioner', () => {
+  const renderer = new CellValueRenderer(v => `[${v}]`);
+  renderer.reshape(CellGeometry.fromGridSize(9));
+
+  const single = renderer.makeValue(0, [26, 26], 7);
+  assert.equal(single.textContent, '7');
+  assert.equal(single.getAttribute('class'), CellValueRenderer.SINGLE_VALUE_CLASS);
+
+  const multi = renderer.makeValue(0, [26, 26], [1, 2], (cell, v) => v === 2 ? 'blue' : null);
+  assert.ok(multi.classList.contains(CellValueRenderer.MULTI_VALUE_CLASS));
+  assert.deepEqual(multi.children.map(c => c.textContent), ['[1]', '[2]']);
+  assert.deepEqual(multi.children.map(c => c.getAttribute('fill')), [null, 'blue']);
+
+  assert.equal(renderer.makeValue(0, [26, 26], null), null);
+});
+
+await runTest('SolutionDisplay references the givens mask id', () => {
+  const { display } = makeSolutionDisplay();
+  assert.equal(display.getSvg().getAttribute('mask'), `url(#${SolutionDisplay.GIVENS_MASK_ID})`);
+});
 
 await runTest('a solution is drawn on the next frame, and only the latest', () => {
   const { display } = makeSolutionDisplay();

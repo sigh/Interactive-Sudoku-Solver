@@ -11,357 +11,231 @@ const {
 const { toShortSolution } = await import('../sudoku_parser.js' + self.VERSION_PARAM);
 const { CellGeometry, CellGraph, GEOMETRY_9x9 } = await import('../cell_geometry.js' + self.VERSION_PARAM);
 
+const svgPath = (d, attrs) => {
+  const path = createSvgElement('path');
+  path.setAttribute('d', d);
+  setSvgAttrs(path, attrs);
+  return path;
+};
+
+export const svgPolyline = (coords) => {
+  const parts = [];
+  for (const c of coords) {
+    parts.push('L', ...c);
+  }
+  parts[0] = 'M';
+  return svgPath(parts.join(' '), { fill: 'transparent' });
+};
+
+export const svgText = (str, x, y, cls) => {
+  const text = createSvgElement('text');
+  if (str !== null) text.appendChild(document.createTextNode(str));
+  text.setAttribute('class', cls);
+  text.setAttribute('x', x);
+  text.setAttribute('y', y);
+  return text;
+};
+
+export const svgCircle = ([x, y], radius) => {
+  const circle = createSvgElement('circle');
+  circle.setAttribute('cx', x);
+  circle.setAttribute('cy', y);
+  circle.setAttribute('r', radius);
+  return circle;
+};
+
+export const svgCellSquare = ([x, y]) => {
+  const cellWidth = DisplayItem.CELL_SIZE;
+  const path = createSvgElement('path');
+  const directions = [
+    'M', x - cellWidth / 2 + 1, y - cellWidth / 2 + 1,
+    'l', 0, cellWidth,
+    'l', cellWidth, 0,
+    'l', 0, -cellWidth,
+    'l', -cellWidth, 0,
+  ];
+  path.setAttribute('d', directions.join(' '));
+  return path;
+};
+
+const applyGridOffset = (elem) => {
+  const padding = DisplayItem.SVG_PADDING;
+  elem.setAttribute('transform', `translate(${padding},${padding})`);
+};
+
+const NO_EDGES = [null, null, null, null];
+
+// Draw border segments at an intersection point where four cells meet.
+//
+//   tl | tr        The border is drawn between cells that are
+//   ---+---        inside the region and cells that are outside.
+//   bl | br
+//
+// g         - SVG group to append path elements to.
+// tl/tr/bl/br - Whether each adjacent cell is in the region.
+// x, y      - Pixel coordinates of the intersection point.
+// cornerCut - Add a chamfer where two diagonal cells meet (count=2).
+// inset     - Pixel offset to shrink the border inward.
+const drawIntersection = (g, tl, tr, bl, br, x, y, cornerCut, inset) => {
+  const count = tl + tr + bl + br;
+  if (count === 0 || count === 4) return;
+
+  const half = DisplayItem.CELL_SIZE / 2;
+
+  if (count === 1 || count === 3) {
+    // Corner (90° or 270°)
+    const insetX = (count === 1 ? (tl || bl) : (tl && bl)) ? -1 : 1;
+    const insetY = (count === 1 ? (tl || tr) : (tl && tr)) ? -1 : 1;
+    const edgeDir = count === 1 ? 1 : -1;
+    const cx = x + inset * insetX;
+    const cy = y + inset * insetY;
+    g.appendChild(svgPolyline([
+      [x + half * insetX * edgeDir, cy],
+      [cx, cy],
+      [cx, y + half * insetY * edgeDir],
+    ]));
+    return;
+  }
+
+  // count === 2: diagonal or straight
+
+  // Diagonal: two paths with corner cuts
+  if (tl !== tr && tl !== bl) {
+    const DIAGONAL_CORNER_CUT_SIZE = 10;  // Size of corner cut for diagonal bridges
+
+    const d = (tl && br) ? -1 : 1;
+    const cut = cornerCut ? DIAGONAL_CORNER_CUT_SIZE : 0;
+    const x1 = x + inset * d;
+    const y1 = y + inset;
+    g.appendChild(svgPolyline([
+      [x1, y - half],
+      [x1, y1 - cut],
+      [x1 - d * cut, y1],
+      [x - d * half, y1],
+    ]));
+    const x2 = x - inset * d;
+    const y2 = y - inset;
+    g.appendChild(svgPolyline([
+      [x + d * half, y2],
+      [x2 + d * cut, y2],
+      [x2, y2 + cut],
+      [x2, y + half],
+    ]));
+    return;
+  }
+
+  // Straight edge
+  const isHorizontal = (tl === tr);
+  const insetDir = tl ? -1 : 1;
+  if (isHorizontal) {
+    const yOff = inset * insetDir;
+    g.appendChild(svgPolyline([
+      [x - half, y + yOff],
+      [x + half, y + yOff],
+    ]));
+  } else {
+    const xOff = inset * insetDir;
+    g.appendChild(svgPolyline([
+      [x + xOff, y - half],
+      [x + xOff, y + half],
+    ]));
+  }
+};
+
+// Draw a border around the region covered by cellSet, as an SVG group of
+// path segments. cornerCut chamfers diagonal bridges; inset shrinks inward.
+export const makeRegionBorder = (cellSet, geometry, cellPositioner, cornerCut, inset = 0) => {
+  const g = createSvgElement('g');
+  const seen = new Set();
+  const graph = geometry.cellGraph();
+  const half = DisplayItem.CELL_SIZE / 2;
+  const { LEFT, RIGHT, UP, DOWN } = CellGraph;
+
+  for (const cell of cellSet) {
+    const [cx, cy] = cellPositioner.cellCenter(cell);
+    const edges = graph.cellEdges(cell);
+    const lCell = edges[LEFT];
+    const rCell = edges[RIGHT];
+    const uCell = edges[UP];
+    const dCell = edges[DOWN];
+    const uEdges = uCell !== null ? graph.cellEdges(uCell) : NO_EDGES;
+    const dEdges = dCell !== null ? graph.cellEdges(dCell) : NO_EDGES;
+
+    //   tl | tr    Each corner is where four cells meet.
+    //   ---+---    Neighbors are resolved via cellEdges;
+    //   bl | br    diagonals via the neighbor's edges.
+    for (const [ix, iy, tlCell, trCell, blCell, brCell] of [
+      [cx - half, cy - half, uEdges[LEFT], uCell, lCell, cell],
+      [cx + half, cy - half, uCell, uEdges[RIGHT], cell, rCell],
+      [cx - half, cy + half, lCell, cell, dEdges[LEFT], dCell],
+      [cx + half, cy + half, cell, rCell, dCell, dEdges[RIGHT]],
+    ]) {
+      // Deduplicate shared intersections using a cell-index key.
+      // Each cell is the BR of exactly one intersection (its top-left
+      // corner), BL of one (top-right), etc. The offset distinguishes
+      // which position the keying cell occupies.
+      const key = brCell !== null ? (brCell << 2)
+        : blCell !== null ? (blCell << 2) + 1
+          : trCell !== null ? (trCell << 2) + 2
+            : (tlCell << 2) + 3;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      drawIntersection(
+        g,
+        cellSet.has(tlCell), cellSet.has(trCell),
+        cellSet.has(blCell), cellSet.has(brCell),
+        ix, iy, cornerCut, inset);
+    }
+  }
+
+  return g;
+};
+
 export class DisplayItem {
   static SVG_PADDING = 29;
   static CELL_SIZE = 52;
 
-  static DIAGONAL_PATTERN = 'diagonal-pattern';
-  static SQUARE_PATTERN = 'square-pattern';
-  static CHECKERED_PATTERN = 'checked-pattern';
-  static HORIZONTAL_LINE_PATTERN = 'horizontal-line-pattern';
-
-  constructor(svg, cellPositioner) {
+  constructor(svg, cellPositioner = null) {
     this._svg = svg;
     this._geometry = null;
-    this._cellPositioner = cellPositioner || null;
+    this._cellPositioner = cellPositioner;
+    applyGridOffset(svg);
   }
 
-  reshape(geometry) { this._geometry = geometry; };
+  reshape(geometry) { this._geometry = geometry; }
 
-  getSvg() {
-    return this._svg;
-  }
+  getSvg() { return this._svg; }
 
-  cellIndexCenter(cellIndex) {
+  clear() { clearDOMNode(this._svg); }
+
+  cellCenter(cellIndex) {
     return this._cellPositioner.cellCenter(cellIndex);
   }
 
   cellIdCenter(cellId) {
-    return this.cellIndexCenter(this._geometry.parseCellId(cellId).cellIndex);
+    return this._cellPositioner.cellIdCenter(cellId);
   }
 
-  cellIdTopLeftCorner(cellId) {
-    return this.cellIndexTopLeftCorner(this._geometry.parseCellId(cellId).cellIndex);
-  }
-
-  cellIndexTopLeftCorner(cellIndex) {
-    const center = this.cellIndexCenter(cellIndex);
-    if (!center) return null;
-    const cellWidth = DisplayItem.CELL_SIZE;
-    const [x, y] = center;
-    return [x - cellWidth / 2, y - cellWidth / 2 + 2];
-  }
-
-  cellIdBottomLeftCorner(cellId) {
-    const center = this.cellIdCenter(cellId);
-    if (!center) return null;
-    const cellWidth = DisplayItem.CELL_SIZE;
-    const [x, y] = center;
-    return [x - cellWidth / 2, y + cellWidth / 2];
-  }
-
-  cellIdBottomRightCorner(cellId) {
-    const center = this.cellIdCenter(cellId);
-    if (!center) return null;
-    const cellWidth = DisplayItem.CELL_SIZE;
-    const [x, y] = center;
-    return [x + cellWidth / 2, y + cellWidth / 2];
-  }
-
-  cellCenter(cell) {
-    return this.cellIndexCenter(cell);
-  }
-
-  makeTextNode(str, x, y, cls) {
-    const text = createSvgElement('text');
-    if (str !== null) text.appendChild(document.createTextNode(str));
-    text.setAttribute('class', cls);
-    text.setAttribute('x', x);
-    text.setAttribute('y', y);
-    return text;
-  };
-
-  _applyGridOffset(elem) {
-    const padding = this.constructor.SVG_PADDING;
-    elem.setAttribute('transform', `translate(${padding},${padding})`);
-  }
-
-  _makeCellSquare(cell) {
-    const center = this.cellCenter(cell);
-    if (!center) return null;
-
-    const cellWidth = DisplayItem.CELL_SIZE;
-    const [x, y] = center;
-    const path = createSvgElement('path');
-    const directions = [
-      'M', x - cellWidth / 2 + 1, y - cellWidth / 2 + 1,
-      'l', 0, cellWidth,
-      'l', cellWidth, 0,
-      'l', 0, -cellWidth,
-      'l', -cellWidth, 0,
-    ];
-    path.setAttribute('d', directions.join(' '));
-    return path;
-  }
-
-  _CIRCLE_RADIUS = 20;
-
-  _makeCircleAtPoint([x, y]) {
-    let circle = createSvgElement('circle');
-    circle.setAttribute('cx', x);
-    circle.setAttribute('cy', y);
-    circle.setAttribute('r', this._CIRCLE_RADIUS);
-
-    return circle;
-  }
-
-  _makePath(coords) {
-    const parts = [];
-    for (const c of coords) {
-      parts.push('L', ...c);
-    }
-    parts[0] = 'M';
-    return svgPath(parts.join(' '), { fill: 'transparent' });
-  }
-
-  static _NO_EDGES = [null, null, null, null];
-
-  // Draw a border around the region covered by cellSet, as an SVG group of
-  // path segments. cornerCut chamfers diagonal bridges; inset shrinks inward.
-  _makeRegionBorder(cellSet, geometry, cornerCut, inset = 0) {
-    const g = createSvgElement('g');
-    const seen = new Set();
-    const graph = geometry.cellGraph();
-    const half = DisplayItem.CELL_SIZE / 2;
-    const { LEFT, RIGHT, UP, DOWN } = CellGraph;
-
-    for (const cell of cellSet) {
-      const [cx, cy] = this.cellCenter(cell);
-      const edges = graph.cellEdges(cell);
-      const lCell = edges[LEFT];
-      const rCell = edges[RIGHT];
-      const uCell = edges[UP];
-      const dCell = edges[DOWN];
-      const uEdges = uCell !== null ? graph.cellEdges(uCell)
-        : DisplayItem._NO_EDGES;
-      const dEdges = dCell !== null ? graph.cellEdges(dCell)
-        : DisplayItem._NO_EDGES;
-
-      //   tl | tr    Each corner is where four cells meet.
-      //   ---+---    Neighbors are resolved via cellEdges;
-      //   bl | br    diagonals via the neighbor's edges.
-      for (const [ix, iy, tlCell, trCell, blCell, brCell] of [
-        [cx - half, cy - half, uEdges[LEFT], uCell, lCell, cell],
-        [cx + half, cy - half, uCell, uEdges[RIGHT], cell, rCell],
-        [cx - half, cy + half, lCell, cell, dEdges[LEFT], dCell],
-        [cx + half, cy + half, cell, rCell, dCell, dEdges[RIGHT]],
-      ]) {
-        // Deduplicate shared intersections using a cell-index key.
-        // Each cell is the BR of exactly one intersection (its top-left
-        // corner), BL of one (top-right), etc. The offset distinguishes
-        // which position the keying cell occupies.
-        const key = brCell !== null ? (brCell << 2)
-          : blCell !== null ? (blCell << 2) + 1
-            : trCell !== null ? (trCell << 2) + 2
-              : (tlCell << 2) + 3;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        this._drawIntersection(
-          g,
-          cellSet.has(tlCell), cellSet.has(trCell),
-          cellSet.has(blCell), cellSet.has(brCell),
-          ix, iy, cornerCut, inset);
-      }
-    }
-
-    return g;
-  }
-
-  // Draw border segments at an intersection point where four cells meet.
-  //
-  //   tl | tr        The border is drawn between cells that are
-  //   ---+---        inside the region and cells that are outside.
-  //   bl | br
-  //
-  // g         - SVG group to append path elements to.
-  // tl/tr/bl/br - Whether each adjacent cell is in the region.
-  // x, y      - Pixel coordinates of the intersection point.
-  // cornerCut - Add a chamfer where two diagonal cells meet (count=2).
-  // inset     - Pixel offset to shrink the border inward.
-  _drawIntersection(g, tl, tr, bl, br, x, y, cornerCut, inset) {
-    const count = tl + tr + bl + br;
-    if (count === 0 || count === 4) return;
-
-    const half = DisplayItem.CELL_SIZE / 2;
-
-    if (count === 1 || count === 3) {
-      // Corner (90° or 270°)
-      const insetX = (count === 1 ? (tl || bl) : (tl && bl)) ? -1 : 1;
-      const insetY = (count === 1 ? (tl || tr) : (tl && tr)) ? -1 : 1;
-      const edgeDir = count === 1 ? 1 : -1;
-      const cx = x + inset * insetX;
-      const cy = y + inset * insetY;
-      g.appendChild(this._makePath([
-        [x + half * insetX * edgeDir, cy],
-        [cx, cy],
-        [cx, y + half * insetY * edgeDir],
-      ]));
-      return;
-    }
-
-    // count === 2: diagonal or straight
-
-    // Diagonal: two paths with corner cuts
-    if (tl !== tr && tl !== bl) {
-      const DIAGONAL_CORNER_CUT_SIZE = 10;  // Size of corner cut for diagonal bridges
-
-      const d = (tl && br) ? -1 : 1;
-      const cut = cornerCut ? DIAGONAL_CORNER_CUT_SIZE : 0;
-      const x1 = x + inset * d;
-      const y1 = y + inset;
-      g.appendChild(this._makePath([
-        [x1, y - half],
-        [x1, y1 - cut],
-        [x1 - d * cut, y1],
-        [x - d * half, y1],
-      ]));
-      const x2 = x - inset * d;
-      const y2 = y - inset;
-      g.appendChild(this._makePath([
-        [x + d * half, y2],
-        [x2 + d * cut, y2],
-        [x2, y2 + cut],
-        [x2, y + half],
-      ]));
-      return;
-    }
-
-    // Straight edge
-    const isHorizontal = (tl === tr);
-    const insetDir = tl ? -1 : 1;
-    if (isHorizontal) {
-      const yOff = inset * insetDir;
-      g.appendChild(this._makePath([
-        [x - half, y + yOff],
-        [x + half, y + yOff],
-      ]));
-    } else {
-      const xOff = inset * insetDir;
-      g.appendChild(this._makePath([
-        [x + xOff, y - half],
-        [x + xOff, y + half],
-      ]));
-    }
-  }
-
-  _makeSquarePattern(id, color) {
-    const pattern = createSvgElement('pattern');
-    pattern.id = id;
-    const squareSize = DisplayItem.CELL_SIZE / 10;
-    pattern.setAttribute('width', squareSize * 2);
-    pattern.setAttribute('height', squareSize * 2);
-    pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-
-    let rect = createSvgElement('rect');
-    rect.setAttribute('width', squareSize);
-    rect.setAttribute('height', squareSize);
-    rect.setAttribute('x', squareSize / 2);
-    rect.setAttribute('y', squareSize / 2);
-    rect.setAttribute('fill', color);
-    pattern.appendChild(rect);
-
-    return pattern;
-  }
-
-  _makeHorizontalLinePattern(id, color) {
-    const pattern = createSvgElement('pattern');
-    pattern.id = id;
-    const lineSpacing = DisplayItem.CELL_SIZE / 10;
-    pattern.setAttribute('width', lineSpacing);
-    pattern.setAttribute('height', lineSpacing);
-    pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-    let line = createSvgElement('line');
-    line.setAttribute('x1', '0');
-    line.setAttribute('y1', '0');
-    line.setAttribute('x2', lineSpacing);
-    line.setAttribute('y2', '0');
-    line.setAttribute('style', `stroke:${color}; stroke-width:${lineSpacing}`);
-    pattern.appendChild(line);
-
-    return pattern;
-  }
-
-  _makeDiagonalPattern(id, color) {
-    const pattern = createSvgElement('pattern');
-    pattern.id = id;
-    const hatchWidth = '10';
-    pattern.setAttribute('width', hatchWidth);
-    pattern.setAttribute('height', hatchWidth);
-    pattern.setAttribute('patternTransform', 'rotate(45 0 0)');
-    pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-    let line = createSvgElement('line');
-    line.setAttribute('x1', '0');
-    line.setAttribute('y1', '0');
-    line.setAttribute('x2', '0');
-    line.setAttribute('y2', '10');
-    line.setAttribute('style', `stroke:${color}; stroke-width:${hatchWidth}`);
-    pattern.appendChild(line);
-
-    return pattern;
-  }
-
-  _makeCheckeredPattern(id, color) {
-    const pattern = createSvgElement('pattern');
-    pattern.id = id;
-    const hatchWidth = DisplayItem.CELL_SIZE / 5;
-    pattern.setAttribute('width', hatchWidth * 2);
-    pattern.setAttribute('height', hatchWidth * 2);
-    pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-
-    let rect = createSvgElement('rect');
-    rect.setAttribute('width', hatchWidth);
-    rect.setAttribute('height', hatchWidth);
-    rect.setAttribute('x', 0);
-    rect.setAttribute('y', 0);
-    rect.setAttribute('fill', color);
-    pattern.appendChild(rect);
-
-    rect = createSvgElement('rect');
-    rect.setAttribute('width', hatchWidth);
-    rect.setAttribute('height', hatchWidth);
-    rect.setAttribute('x', hatchWidth);
-    rect.setAttribute('y', hatchWidth);
-    rect.setAttribute('fill', color);
-    pattern.appendChild(rect);
-
-    return pattern;
-  }
-
-  clear() {
-    clearDOMNode(this._svg);
+  _makeCellSquare(cellIndex) {
+    const center = this.cellCenter(cellIndex);
+    return center ? svgCellSquare(center) : null;
   }
 }
 
-export class CellValueDisplay extends DisplayItem {
+export class CellValueRenderer {
   static MULTI_VALUE_CLASS = 'cell-multi-value';
   static SINGLE_VALUE_CLASS = 'cell-single-value';
 
-  static GIVENS_MASK_ID = 'givens-mask';
-
-  constructor(svg, valueFn, cellPositioner) {
-    super(svg, cellPositioner);
-    this._applyGridOffset(svg);
-
-    this._valueFn = valueFn || (v => v);
+  constructor(multiValueFn = null) {
+    this._multiValueFn = multiValueFn || (v => v);
     this._valueMap = [];
     this._valueOffsets = [];
   }
 
   reshape(geometry) {
-    super.reshape(geometry);
     this._valueMap = [];
     for (let v of geometry.allValues()) {
-      this._valueMap[v] = this._valueFn(v);
+      this._valueMap[v] = this._multiValueFn(v);
     }
 
     this._valueOffsets = this._calculateMultiValueLayout(geometry);
@@ -394,57 +268,7 @@ export class CellValueDisplay extends DisplayItem {
     return valueOffsets;
   }
 
-  static makeGivensMask() {
-    const mask = createSvgElement('mask');
-    mask.id = this.GIVENS_MASK_ID;
-    mask.setAttribute('maskUnits', 'userSpaceOnUse');
-    mask.setAttribute('class', 'non-layout-constraint');
-    mask.append(this._makeMaskRect());
-    return mask;
-  }
-
-  static clearMask() {
-    const mask = document.getElementById(this.GIVENS_MASK_ID);
-    if (!mask) return;
-
-    clearDOMNode(mask);
-    mask.append(this._makeMaskRect());
-  }
-
-  static _makeMaskRect() {
-    const rect = createSvgElement('rect');
-    rect.setAttribute('width', '100%');
-    rect.setAttribute('height', '100%');
-    rect.setAttribute('fill', 'white');
-    return rect;
-  }
-
-  maskCell(cellId) {
-    const mask = document.getElementById(this.constructor.GIVENS_MASK_ID);
-
-    const { cellIndex } = this._geometry.parseCellId(cellId);
-    const square = this._makeCellSquare(cellIndex);
-    square.setAttribute('fill', 'black');
-    mask.append(square);
-    return square;
-  }
-
-  renderGridValues(grid, colorFn) {
-    this.clear();
-    const svg = this.getSvg();
-
-    for (let i = 0; i < grid.length; i++) {
-      const value = grid[i];
-      if (value == null) continue;
-      const pos = this.cellIndexCenter(i);
-      if (!pos) continue;
-      svg.append(this.makeGridValue(i, value, colorFn));
-    }
-  }
-
-  makeGridValue(cellIndex, value, colorFn) {
-    const [x, y] = this.cellIndexCenter(cellIndex);
-
+  makeValue(cellIndex, [x, y], value, colorFn = null) {
     if (isIterable(value)) {
       const valueMap = this._valueMap;
       const valueOffsets = this._valueOffsets;
@@ -464,14 +288,39 @@ export class CellValueDisplay extends DisplayItem {
       return g;
     }
 
-    if (value !== null && !isIterable(value)) {
-      const text = this.makeTextNode(
+    if (value != null) {
+      const text = svgText(
         value, x, y + 2, this.constructor.SINGLE_VALUE_CLASS);
       const color = colorFn?.(cellIndex, value);
       if (color) text.setAttribute('fill', color);
       return text;
     }
     return null;
+  }
+}
+
+export class CellValueDisplay extends DisplayItem {
+  constructor(svg, cellPositioner, multiValueFn = null) {
+    super(svg, cellPositioner);
+    this._renderer = new CellValueRenderer(multiValueFn);
+  }
+
+  reshape(geometry) {
+    super.reshape(geometry);
+    this._renderer.reshape(geometry);
+  }
+
+  renderGridValues(grid, colorFn) {
+    this.clear();
+    const svg = this.getSvg();
+
+    for (let i = 0; i < grid.length; i++) {
+      const value = grid[i];
+      if (value == null) continue;
+      const pos = this.cellCenter(i);
+      if (!pos) continue;
+      svg.append(this._renderer.makeValue(i, pos, value, colorFn));
+    }
   }
 }
 
@@ -651,15 +500,17 @@ export class DisplayContainer {
   }
 }
 
-class ClickInterceptor extends DisplayItem {
+class ClickInterceptor {
   constructor(cellPositioner) {
     const svg = createSvgElement('svg');
     svg.classList.add('click-interceptor-svg');
     svg.setAttribute('pointer-events', 'none');
 
-    super(svg, cellPositioner);
+    this._svg = svg;
+    this._geometry = null;
+    this._cellPositioner = cellPositioner;
 
-    // Note: _applyGridOffset won't work here because this is a DOM element
+    // Note: SVG transform won't work here because this is a DOM element
     // not an element inside the svg (breaks in Safari).
     const padding = DisplayItem.SVG_PADDING;
     svg.style.transform = `translate(${padding}px,${padding}px)`;
@@ -672,13 +523,15 @@ class ClickInterceptor extends DisplayItem {
     this._varCellRects = [];
   }
 
+  getSvg() { return this._svg; }
+
   reshape(geometry) {
-    super.reshape(geometry);
+    this._geometry = geometry;
 
     const width = DisplayItem.CELL_SIZE * geometry.numCols;
     this._gridWidth = width;
     this._gridHeight = DisplayItem.CELL_SIZE * geometry.numRows;
-    const svg = this.getSvg();
+    const svg = this._svg;
     svg.setAttribute('height', this._gridHeight);
     svg.setAttribute('width', width);
 
@@ -690,7 +543,7 @@ class ClickInterceptor extends DisplayItem {
 
   setVarCellLayout({ extraWidth, extraHeight, layout }) {
     this._clearVarCellRects();
-    const svg = this.getSvg();
+    const svg = this._svg;
     const cellSize = DisplayItem.CELL_SIZE;
 
     for (const { columns, rows, y } of layout) {
@@ -719,27 +572,28 @@ class ClickInterceptor extends DisplayItem {
     if (cellIndex === null) return null;
     return this._geometry.makeCellIdFromIndex(cellIndex);
   }
+
+  cellIdCenter(cellId) {
+    return this._cellPositioner.cellIdCenter(cellId);
+  }
 }
 
 export class InfoTextDisplay extends DisplayItem {
-  constructor(svg, cellPositioner) {
-    super(svg, cellPositioner);
-    this._applyGridOffset(svg);
-  }
-
   setText(cellId, str) {
-    const pos = this.cellIdBottomLeftCorner(cellId);
-    if (!pos) return;
-    const [x, y] = pos;
-    const textNode = this.makeTextNode(str, x + 2, y - 2, 'info-overlay-item');
-    this._svg.append(textNode);
+    const center = this.cellIdCenter(cellId);
+    if (!center) return;
+    const half = DisplayItem.CELL_SIZE / 2;
+    const [x, y] = center;
+    this._svg.append(svgText(str, x - half + 2, y + half - 2, 'info-overlay-item'));
   }
 }
 
 
 export class SolutionDisplay extends CellValueDisplay {
+  static GIVENS_MASK_ID = 'givens-mask';
+
   constructor(svg, copyElem, cellPositioner) {
-    super(svg, null, cellPositioner);
+    super(svg, cellPositioner);
     this._currentSolution = [];
 
     this.setSolution = deferUntilAnimationFrame(this.setSolution.bind(this));
@@ -751,7 +605,7 @@ export class SolutionDisplay extends CellValueDisplay {
       };
     }
 
-    svg.setAttribute('mask', `url(#${this.constructor.GIVENS_MASK_ID})`);
+    svg.setAttribute('mask', `url(#${SolutionDisplay.GIVENS_MASK_ID})`);
   }
 
   reshape(geometry) {
@@ -798,8 +652,6 @@ export class SolutionDisplay extends CellValueDisplay {
 export class HighlightDisplay extends DisplayItem {
   constructor(svg, cellPositioner) {
     super(svg, cellPositioner);
-
-    this._applyGridOffset(svg);
     this._groups = new Map();
   }
 
@@ -855,8 +707,8 @@ export class HighlightDisplay extends DisplayItem {
       const cell = this._geometry.parseCellId(id).cellIndex;
       if (this.cellCenter(cell)) cellSet.add(cell);
     }
-    const region = this._makeRegionBorder(
-      cellSet, this._geometry, /* cornerCut= */ true, inset);
+    const region = makeRegionBorder(
+      cellSet, this._geometry, this._cellPositioner, /* cornerCut= */ true, inset);
     // Shade the interior, behind the border.
     for (const cell of cellSet) {
       const square = this._makeCellSquare(cell);
@@ -872,13 +724,6 @@ export class HighlightDisplay extends DisplayItem {
     path.parentNode.removeChild(path);
   }
 }
-
-const svgPath = (d, attrs) => {
-  const path = createSvgElement('path');
-  path.setAttribute('d', d);
-  setSvgAttrs(path, attrs);
-  return path;
-};
 
 // Path data for a block of `count` cells in `columns` at the origin; the
 // last row may be partial.
@@ -914,8 +759,6 @@ export class GridDisplay extends DisplayItem {
 
   constructor(svg) {
     super(svg);
-
-    this._applyGridOffset(svg);
     setSvgAttrs(svg, GridDisplay.STYLE);
   }
 
@@ -934,8 +777,6 @@ export class BorderDisplay extends DisplayItem {
 
   constructor(svg, fill) {
     super(svg);
-
-    this._applyGridOffset(svg);
     setSvgAttrs(svg, BorderDisplay.STYLE);
 
     this._fill = fill;
@@ -968,7 +809,6 @@ export class ChaosRegionBorderDisplay extends DisplayItem {
 
   constructor(svg, cellPositioner) {
     super(svg, cellPositioner);
-    this._applyGridOffset(svg);
     svg.setAttribute('stroke', this.constructor.BORDER_COLOR);
     svg.setAttribute('stroke-width', this.constructor.IN_PROGRESS_BORDER_WIDTH);
     svg.setAttribute('stroke-linecap', 'round');
@@ -1018,16 +858,16 @@ export class ChaosRegionBorderDisplay extends DisplayItem {
   }
 
   _makeCellBorder(cellA, cellB) {
-    const [xA, yA] = this.cellIndexCenter(cellA);
-    const [xB, yB] = this.cellIndexCenter(cellB);
+    const [xA, yA] = this.cellCenter(cellA);
+    const [xB, yB] = this.cellCenter(cellB);
     const cellSize = DisplayItem.CELL_SIZE;
     const x = (xA + xB) / 2;
     const y = (yA + yB) / 2;
 
     if (xA === xB) {
-      return this._makePath([[x - cellSize / 2, y], [x + cellSize / 2, y]]);
+      return svgPolyline([[x - cellSize / 2, y], [x + cellSize / 2, y]]);
     }
-    return this._makePath([[x, y - cellSize / 2], [x, y + cellSize / 2]]);
+    return svgPolyline([[x, y - cellSize / 2], [x, y + cellSize / 2]]);
   }
 }
 
@@ -1037,7 +877,6 @@ export class YinYangShadingDisplay extends DisplayItem {
 
   constructor(svg, cellPositioner) {
     super(svg, cellPositioner);
-    this._applyGridOffset(svg);
     svg.setAttribute('fill', this.constructor.FILL_COLOR);
     svg.setAttribute('stroke', 'none');
   }
@@ -1190,11 +1029,8 @@ export class VarCellDisplay extends DisplayItem {
     this.clear();
     if (!layout?.length) return;
 
-    const padding = DisplayItem.SVG_PADDING;
     const labelHeight = CellPositioner.VAR_CELL_LABEL_HEIGHT;
-
     const svg = this.getSvg();
-    svg.setAttribute('transform', `translate(${padding},${padding})`);
 
     for (const { group, columns, yLabel, y } of layout) {
       const count = group.cells.length;
@@ -1346,5 +1182,9 @@ export class CellPositioner {
 
   cellCenter(cellIndex) {
     return this._centers[cellIndex]?.slice() || null;
+  }
+
+  cellIdCenter(cellId) {
+    return this.cellCenter(this._geometry.parseCellId(cellId).cellIndex);
   }
 }

@@ -666,8 +666,8 @@ export class FlameGraphManager {
     // Create value display for showing values on hover.
     const valueGroup = displayContainer.getNewGroup('flame-graph-value-group');
     valueGroup.classList.add('solution-group');
-    this._valueDisplay = new CellValueDisplay(valueGroup,
-      null, displayContainer.getCellPositioner());
+    this._valueDisplay = new CellValueDisplay(
+      valueGroup, displayContainer.getCellPositioner());
 
     this._flameGraphView = new DebugFlameGraphView(container, {
       highlighter: this._highlighter,

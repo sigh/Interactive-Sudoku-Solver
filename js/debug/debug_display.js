@@ -45,7 +45,7 @@ export class DebugManager {
     // UI wiring.
     this._candidateDisplay = new CellValueDisplay(
       this._displayContainer.getNewGroup('debug-candidate-group'),
-      null, cellPositioner);
+      cellPositioner);
 
     // Initialize options checkboxes.
     for (const [key, element] of this._checkboxes) {
@@ -299,8 +299,8 @@ export class InfoOverlay {
       displayContainer.getCellPositioner());
     const valueGroup = displayContainer.getNewGroup('debug-value-group');
     valueGroup.classList.add('solution-group');
-    this._valueDisplay = new CellValueDisplay(valueGroup,
-      null, displayContainer.getCellPositioner());
+    this._valueDisplay = new CellValueDisplay(
+      valueGroup, displayContainer.getCellPositioner());
 
     this._onNextTextChangeFn = null;
   }

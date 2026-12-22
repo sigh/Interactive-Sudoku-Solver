@@ -187,4 +187,19 @@ await runTest('totalCells includes var cells and reshape clears prior var layout
   assert.equal(positioner.cellCenter(9), null);
 });
 
+await runTest('cellIdCenter resolves grid and var cell ids', () => {
+  const geometry = CellGeometry.fromShapeSpec('2x3');
+  const { positioner, result } = layoutFor(
+    geometry, [{ prefix: 'VA', count: 2, columns: 2 }]);
+  const { y } = result.layout[0];
+
+  assert.deepEqual(positioner.cellIdCenter('R1C1'), [CELL_SIZE / 2, CELL_SIZE / 2]);
+  assert.deepEqual(
+    positioner.cellIdCenter('R2C3'),
+    [2 * CELL_SIZE + CELL_SIZE / 2, CELL_SIZE + CELL_SIZE / 2]);
+  assert.deepEqual(
+    positioner.cellIdCenter('VA1'),
+    [CELL_SIZE / 2, y + CELL_SIZE / 2]);
+});
+
 logSuiteComplete('ui/cell_positioner.test.js');
