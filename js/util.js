@@ -826,6 +826,10 @@ export class MultiMap {
     return this._map.get(key) || [];
   }
 
+  has(key) {
+    return this._map.has(key);
+  }
+
   delete(key, value) {
     const values = this._map.get(key);
     if (values === undefined) return;

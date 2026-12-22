@@ -7,6 +7,7 @@ ensureGlobalEnvironment();
 
 const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js');
 const HandlerModule = await import('../../../js/solver/handlers.js');
+const { MultiMap } = await import('../../../js/util.js');
 
 const createExclusions = (numCells) => createCellExclusions({ allUnique: false, numCells });
 
@@ -21,7 +22,7 @@ await runTest('_findKnownRequiredValues: simple exclusion', () => {
   const cells = [0, 1, 2];
   const value = 1;
   const count = 2;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   // We need to choose 2 cells out of {0, 1, 2} to have value 1.
   // {0, 1} is invalid because they are exclusive.
@@ -55,7 +56,7 @@ await runTest('_findKnownRequiredValues: forced values', () => {
   const cells = [0, 1, 2];
   const value = 1;
   const count = 2;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   // We need 2 cells.
   // {0, 1} invalid.
@@ -84,7 +85,7 @@ await runTest('_findKnownRequiredValues: no restrictions found', () => {
   const cells = [0, 1, 2];
   const value = 1;
   const count = 2;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   // Any pair is valid.
   // {0, 1}, {0, 2}, {1, 2}
@@ -107,7 +108,7 @@ await runTest('_findKnownRequiredValues: all required', () => {
   const cells = [0, 1, 2];
   const value = 1;
   const count = 3;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   // Must pick 3 cells. Only {0, 1, 2} is possible.
   // All cells required.
@@ -133,7 +134,7 @@ await runTest('_findKnownRequiredValues: impossible combination', () => {
   const cells = [0, 1, 2];
   const value = 1;
   const count = 2; // Cannot pick 2 from 3 mutually exclusive cells.
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   const result = optimizer._findKnownRequiredValues(cells, value, count, cellExclusions, restrictions, HandlerModule.HandlerUtil.findMappedExclusionGroups(cells, cellExclusions).groups);
   assert.equal(result, false);
@@ -148,7 +149,7 @@ await runTest('_findKnownRequiredValues: max iterations exceeded', () => {
   const cells = Array.from({ length: numCells }, (_, i) => i);
   const value = 1;
   const count = 6; // 12C6 = 924 > 720
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   const result = optimizer._findKnownRequiredValues(cells, value, count, cellExclusions, restrictions, HandlerModule.HandlerUtil.findMappedExclusionGroups(cells, cellExclusions).groups);
   assert.equal(result, true);
@@ -169,12 +170,12 @@ await runTest('_findKnownRequiredValues: merge existing restrictions', () => {
   const cells = [0, 1, 2];
   const value = 1;
   const count = 2;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   // Pre-existing restriction on cell 0.
-  restrictions.set(0, [{ require: 2 }]);
+  restrictions.add(0, { require: 2 });
   // Pre-existing restriction on cell 2.
-  restrictions.set(2, [{ remove: 1 }]);
+  restrictions.add(2, { remove: 1 });
 
   // We know from 'forced values' test that:
   // 0 must have value 1.
@@ -205,7 +206,7 @@ await runTest('_findKnownRequiredValues: partial overlap', () => {
   const cells = [0, 1, 2, 3];
   const value = 1;
   const count = 3;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   // Need 3 cells.
   // Cannot have both 0 and 1.
@@ -228,7 +229,7 @@ await runTest('_findKnownRequiredValues: count greater than numCells', () => {
   const cells = [0, 1, 2];
   const value = 1;
   const count = 4;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   const result = optimizer._findKnownRequiredValues(cells, value, count, cellExclusions, restrictions, HandlerModule.HandlerUtil.findMappedExclusionGroups(cells, cellExclusions).groups);
   assert.equal(result, false);
@@ -247,7 +248,7 @@ await runTest('_findKnownRequiredValues: count greater than exclusion groups', (
   const cells = [0, 1, 2, 3];
   const value = 1;
   const count = 3;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   // We have 2 exclusion groups: {0, 1} and {2, 3}.
   // We can pick at most 1 from each group.
@@ -268,7 +269,7 @@ await runTest('_findKnownRequiredValues: must pick from all groups', () => {
   const cells = [0, 1, 2];
   const value = 1;
   const count = 3;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   // Must pick 3. Groups are {0}, {1}, {2}.
   // Logic should force picking from {0}, then {1}, then {2}.
@@ -292,7 +293,7 @@ await runTest('_findKnownRequiredValues: suboptimal grouping (backtracking with 
   const cells = [0, 1, 2];
   const value = 1;
   const count = 2;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   // Manually provide suboptimal groups: {0}, {1}, {2}.
   // Optimal would be {0}, {1, 2}.
@@ -323,7 +324,7 @@ await runTest('_findKnownRequiredValues: empty group', () => {
   const cells = [0, 1];
   const value = 1;
   const count = 1;
-  const restrictions = new Map();
+  const restrictions = new MultiMap();
 
   // Manually provide an empty group.
   const exclusionGroups = [[0], [], [1]];

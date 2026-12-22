@@ -2,7 +2,7 @@ const { SudokuConstraint, SudokuConstraintBase, CellArgs } = await import('../su
 const { CellGeometry, CellGraph } = await import('../cell_geometry.js' + self.VERSION_PARAM);
 const { SudokuSolver } = await import('./engine.js' + self.VERSION_PARAM);
 const { regexToNFA, NFASerializer } = await import('../nfa_builder.js' + self.VERSION_PARAM);
-const { memoize, insertionSortInts } = await import('../util.js' + self.VERSION_PARAM);
+const { memoize, insertionSortInts, MultiMap } = await import('../util.js' + self.VERSION_PARAM);
 const HandlerModule = await import('./handlers.js' + self.VERSION_PARAM);
 const SumHandlerModule = await import('./sum_handler.js' + self.VERSION_PARAM);
 const NFAHandlerModule = await import('./nfa_handler.js' + self.VERSION_PARAM);
@@ -17,18 +17,16 @@ export class PuzzleSpec {
   constructor(constraints, geometry) {
     this.geometry = geometry;
 
-    const byType = new Map();
+    const byType = new MultiMap();
     for (const c of constraints) {
-      const existing = byType.get(c.type);
-      if (existing) existing.push(c);
-      else byType.set(c.type, [c]);
+      byType.add(c.type, c);
     }
 
     // The explicit RegionSize override, or null for the default. Box-shaped
     // regions (boxes, windoku, disjoint sets) treat null as "derive from the
     // grid", so it is kept distinct from `regionSize` below.
     this.regionSizeOption =
-      byType.get('RegionSize')?.[0]?.size ?? null;
+      byType.get('RegionSize')[0]?.size ?? null;
 
     // The effective region size: the number of cells in a full region.
     this.regionSize = this.regionSizeOption
@@ -43,9 +41,9 @@ export class PuzzleSpec {
     this._strictTypes = new Set(
       ['StrictKropki', 'StrictXV'].filter(t => byType.has(t)));
 
-    this.fullRankTieMode = fullRankTieMode(byType.get('FullRankTies')?.[0]);
+    this.fullRankTieMode = fullRankTieMode(byType.get('FullRankTies')[0]);
 
-    this._jigsawConstraints = byType.get('Jigsaw') || [];
+    this._jigsawConstraints = byType.get('Jigsaw');
     this._jigsawRegions = null;
   }
 

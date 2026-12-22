@@ -894,6 +894,21 @@ await runTest('MultiMap.delete on missing key is a no-op', () => {
   assert.deepEqual(mm.get('nonexistent'), []);
 });
 
+await runTest('MultiMap.has tracks key presence across add, delete, and clear', () => {
+  const mm = new MultiMap();
+  assert.equal(mm.has('key'), false);
+  mm.add('key', 'a');
+  assert.equal(mm.has('key'), true);
+  mm.add('key', 'b');
+  mm.delete('key', 'a');
+  assert.equal(mm.has('key'), true);
+  mm.delete('key', 'b');
+  assert.equal(mm.has('key'), false);
+  mm.add('key', 'c');
+  mm.clear();
+  assert.equal(mm.has('key'), false);
+});
+
 // ============================================================================
 // RandomIntGenerator
 // ============================================================================

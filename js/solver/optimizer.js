@@ -9,7 +9,8 @@ const {
   mergeSortedArrays,
   sortedArrayCopy,
   countOnes16bit,
-  countOnes32bit
+  countOnes32bit,
+  MultiMap,
 } = await import('../util.js' + self.VERSION_PARAM);
 const { LookupTables } = await import('./lookup_tables.js' + self.VERSION_PARAM);
 const { fnToBinaryKey } = await import('../sudoku_constraint.js' + self.VERSION_PARAM);
@@ -177,14 +178,12 @@ export class SudokuConstraintOptimizer {
 
     // ConnectedValues cells are always a whole layer in order, so the
     // layer's first cell identifies the cell list.
-    const byLayer = new Map();
+    const byLayer = new MultiMap();
     for (const h of handlers) {
-      const key = h.cells[0];
-      if (!byLayer.has(key)) byLayer.set(key, []);
-      byLayer.get(key).push(h);
+      byLayer.add(h.cells[0], h);
     }
 
-    for (const group of byLayer.values()) {
+    for (const [, group] of byLayer) {
       if (group.length < 2) continue;
 
       // Merged handlers require pairwise-disjoint single-value sets (a
@@ -1676,11 +1675,9 @@ export class SudokuConstraintOptimizer {
 
     for (let i = 0; i < numCells; i++) {
       if (occurrences[i] === numCombinations) {
-        if (!restrictions.has(cells[i])) restrictions.set(cells[i], []);
-        restrictions.get(cells[i]).push({ require: value });
+        restrictions.add(cells[i], { require: value });
       } else if (occurrences[i] === 0) {
-        if (!restrictions.has(cells[i])) restrictions.set(cells[i], []);
-        restrictions.get(cells[i]).push({ remove: value });
+        restrictions.add(cells[i], { remove: value });
       }
     }
 
@@ -1692,7 +1689,7 @@ export class SudokuConstraintOptimizer {
     if (requiredValueHandlers.length === 0) return;
 
     for (const h of requiredValueHandlers) {
-      const restrictions = new Map();
+      const restrictions = new MultiMap();
       const exclusionGroups = HandlerModule.HandlerUtil.findMappedExclusionGroups(
         h.cells, cellExclusions).groups;
       // Sort groups by size to optimize search order.
