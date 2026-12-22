@@ -744,6 +744,14 @@ export class SolverProxy {
   static LOG_UPDATE_FREQUENCY = 13;
 
   static _unusedWorkers = [];
+  static _workerFactory = () => new Worker(
+    'js/solver_worker.js' + self.VERSION_PARAM, { type: 'module' });
+
+  static setWorkerFactory(factory) {
+    const previous = this._workerFactory;
+    this._workerFactory = factory;
+    return previous;
+  }
 
   static async makeSolver(constraints, stateHandler, statusHandler, debugHandler, abortSignal = null) {
     // Ensure any pending terminations are enacted.
@@ -753,8 +761,7 @@ export class SolverProxy {
     if (abortSignal?.aborted) throw new AbortedError('Aborted solver initialization');
 
     if (!this._unusedWorkers.length) {
-      const worker = new Worker(
-        'js/solver_worker.js' + self.VERSION_PARAM, { type: 'module' });
+      const worker = this._workerFactory();
       this._unusedWorkers.push(worker);
     }
     const worker = this._unusedWorkers.pop();

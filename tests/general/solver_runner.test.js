@@ -17,6 +17,7 @@ const { SudokuConstraint } = await import('../../js/sudoku_constraint.js');
 const { CellGeometry } = await import('../../js/cell_geometry.js');
 const { SudokuParser } = await import('../../js/sudoku_parser.js');
 const { Timer } = await import('../../js/util.js');
+const { createWorkerMessageHandler } = await import('../../js/solver_worker.js');
 const {
   SolverRunner,
   SolverProxy,
@@ -1288,24 +1289,23 @@ await runTest('a replaced solve\'s build failure is not reported', async () => {
 
 // Exercise the real asynchronous worker factory with a controllable transport.
 const withFactoryWorkers = async (fn) => {
-  const savedWorker = globalThis.Worker;
-  const hadWorker = Object.hasOwn(globalThis, 'Worker');
   const savedPool = SolverProxy._unusedWorkers;
-  const savedFactory = SolverProxy.makeSolver;
+  const savedMakeSolver = SolverProxy.makeSolver;
   const workers = [];
-  globalThis.Worker = class extends DelayedWorker {
-    constructor() { super(); workers.push(this); }
-  };
+  const savedWorkerFactory = SolverProxy.setWorkerFactory(() => {
+    const worker = new DelayedWorker();
+    workers.push(worker);
+    return worker;
+  });
   SolverProxy._unusedWorkers = [];
   SolverProxy.makeSolver = originalMakeSolver;
   try {
     await fn(workers);
   } finally {
     for (const worker of workers) worker.terminate();
-    if (hadWorker) globalThis.Worker = savedWorker;
-    else delete globalThis.Worker;
     SolverProxy._unusedWorkers = savedPool;
-    SolverProxy.makeSolver = savedFactory;
+    SolverProxy.makeSolver = savedMakeSolver;
+    SolverProxy.setWorkerFactory(savedWorkerFactory);
   }
 };
 
@@ -1450,24 +1450,33 @@ await runTest('a failed send rejects its request and permits the next request', 
 await runTest('a factory send failure returns its worker and allows reinitialization', async () => {
   await withFactoryWorkers(async (workers) => {
     const error = new DOMException('uncloneable data', 'DataCloneError');
-    const postMessage = globalThis.Worker.prototype.postMessage;
+    const basePostMessage = DelayedWorker.prototype.postMessage;
     let fail = true;
-    globalThis.Worker.prototype.postMessage = function (message) {
-      if (fail) throw error;
-      return postMessage.call(this, message);
-    };
-    await assert.rejects(originalMakeSolver(makeSimpleConstraint()), actual => actual === error);
-    assert.equal(workers.length, 1);
-    assert.equal(workers[0]._listeners.size, 0);
-    assert.deepEqual(SolverProxy._unusedWorkers, [workers[0]]);
-    fail = false;
-    const request = originalMakeSolver(makeSimpleConstraint());
-    await waitForSettle();
-    assert.equal(workers.length, 1);
-    workers[0].emit({ type: 'result', result: true });
-    const proxy = await request;
-    proxy.terminate();
-    assert.deepEqual(SolverProxy._unusedWorkers, [workers[0]]);
+    const savedFactory = SolverProxy.setWorkerFactory(() => {
+      const worker = new DelayedWorker();
+      worker.postMessage = function (message) {
+        if (fail) throw error;
+        return basePostMessage.call(this, message);
+      };
+      workers.push(worker);
+      return worker;
+    });
+    try {
+      await assert.rejects(originalMakeSolver(makeSimpleConstraint()), actual => actual === error);
+      assert.equal(workers.length, 1);
+      assert.equal(workers[0]._listeners.size, 0);
+      assert.deepEqual(SolverProxy._unusedWorkers, [workers[0]]);
+      fail = false;
+      const request = originalMakeSolver(makeSimpleConstraint());
+      await waitForSettle();
+      assert.equal(workers.length, 1);
+      workers[0].emit({ type: 'result', result: true });
+      const proxy = await request;
+      proxy.terminate();
+      assert.deepEqual(SolverProxy._unusedWorkers, [workers[0]]);
+    } finally {
+      SolverProxy.setWorkerFactory(savedFactory);
+    }
   });
 });
 
@@ -1482,10 +1491,10 @@ for (const getter of ['getCallback', 'getOptions']) {
       assert.equal(workers.length, 0);
       assert.deepEqual(SolverProxy._unusedWorkers, []);
 
-      const idle = new Worker();
+      const idle = new DelayedWorker();
       SolverProxy._unusedWorkers.push(idle);
       await assert.rejects(request(), actual => actual === error);
-      assert.equal(workers.length, 1);
+      assert.equal(workers.length, 0);
       assert.deepEqual(SolverProxy._unusedWorkers, [idle]);
       assert.equal(idle.messages.length, 0);
       assert.equal(idle._listeners.size, 0);
@@ -1507,6 +1516,87 @@ await runTest('abort during debug configuration does not acquire a worker', asyn
       assert.deepEqual(SolverProxy._unusedWorkers, []);
     }
   });
+});
+
+await runTest('SolverRunner works end-to-end through SolverProxy and createWorkerMessageHandler', async () => {
+  const savedPool = SolverProxy._unusedWorkers;
+  const savedMakeSolver = SolverProxy.makeSolver;
+  const workers = [];
+  const savedFactory = SolverProxy.setWorkerFactory(() => {
+    const listeners = new Set();
+    let handler;
+    const worker = {
+      terminated: false,
+      released: false,
+      addEventListener(type, listener) {
+        if (type === 'message') listeners.add(listener);
+      },
+      removeEventListener(type, listener) {
+        if (type === 'message') listeners.delete(listener);
+      },
+      postMessage(message) {
+        const cloned = structuredClone(message);
+        queueMicrotask(() => {
+          if (worker.terminated) return;
+          handler.handleMessage({ data: cloned });
+        });
+      },
+      release() { worker.released = true; },
+      terminate() { worker.terminated = true; },
+    };
+    handler = createWorkerMessageHandler((message) => {
+      if (worker.terminated) return;
+      const cloned = structuredClone(message);
+      for (const listener of listeners) listener({ data: cloned });
+    });
+    workers.push(worker);
+    return worker;
+  });
+  SolverProxy._unusedWorkers = [];
+  SolverProxy.makeSolver = originalMakeSolver;
+  try {
+    const errors = [];
+    const states = [];
+    const runner = new SolverRunner({
+      stateHandler: (s) => states.push(s),
+      onError: (e) => errors.push(e),
+    });
+    const constraint = new SudokuConstraint.Container([
+      new SudokuConstraint.Shape('4x4'),
+      new SudokuConstraint.Given('R1C1', 1),
+    ]);
+
+    // 1. countSolutions via real proxy -> worker handler -> SudokuBuilder.
+    const countHandler = await runner.solve(constraint, { mode: Modes.COUNT_SOLUTIONS.NAME });
+    await waitForSettle();
+    assert.equal(countHandler.isDone(), true);
+    assert.equal(states.at(-1).counters.solutions, 72);
+    assert.equal((await countHandler.get(0)).solution.length, 16);
+    assert.equal(workers.length, 1);
+
+    // 2. abort() releases the worker back to the pool and next solve reuses it.
+    runner.abort();
+    assert.equal(workers[0].terminated, false);
+    assert.equal(SolverProxy._unusedWorkers.includes(workers[0]), true);
+
+    const allHandler = await runner.solve(constraint, { mode: Modes.ALL_POSSIBILITIES.NAME });
+    await waitForSettle();
+    assert.equal(workers.length, 1, 'should reuse the pooled worker');
+    assert.equal(allHandler.isDone(), true);
+    assert.ok(await allHandler.get(0));
+
+    // 3. InvalidConstraintError propagates back through the worker protocol.
+    runner.abort();
+    await runner.solve(new SudokuConstraint.Jigsaw('R1C1', 'R1C2'));
+    await waitForSettle();
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /^Invalid Constraint:/);
+  } finally {
+    for (const worker of workers) worker.terminate();
+    SolverProxy._unusedWorkers = savedPool;
+    SolverProxy.makeSolver = savedMakeSolver;
+    SolverProxy.setWorkerFactory(savedFactory);
+  }
 });
 
 // ============================================================================
