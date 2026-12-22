@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { GridTestContext, createAccumulator, createCellExclusions, createStateAllocator, valueMask } from '../helpers/grid_test_utils.js';
+import { GridTestContext, createAccumulator, assertTouched, createCellExclusions, createStateAllocator, valueMask } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
@@ -20,9 +20,12 @@ await runTest('And reuses exclusions when every declared pair already exists', (
   assert.equal(sum._cellExclusions, exclusions);
   assert.ok(sum._flags & Sum._FLAG_CAGE);
   context.grid[0] = context.grid[1] = valueMask(1, 2, 3);
-  assert.equal(handler.enforceConsistency(context.grid, createAccumulator()), true);
+  const acc = createAccumulator();
+  assert.equal(handler.enforceConsistency(context.grid, acc), true);
   assert.equal(context.grid[0], valueMask(1, 3));
   assert.equal(context.grid[1], valueMask(1, 3));
+  // Sum notifies peer cells [2, 3] pruned via exclusions, not cells [0, 1].
+  assertTouched(acc, [2, 3]);
 });
 
 await runTest('all pass returns true', () => {
@@ -33,6 +36,7 @@ await runTest('all pass returns true', () => {
   const grid = context.grid;
   const acc = createAccumulator();
   assert.equal(handler.enforceConsistency(grid, acc), true);
+  assertTouched(acc, []);
 });
 
 await runTest('first failure short circuits', () => {
@@ -69,9 +73,11 @@ await runTest('cage sum sees branch-local exclusions and prunes repeated-value s
   assert.ok(sum._flags & Sum._FLAG_CAGE);
   assert.equal(exclusions.isMutuallyExclusive(0, 1), false);
   context.grid[0] = context.grid[1] = valueMask(1, 2, 3);
-  assert.equal(handler.enforceConsistency(context.grid, createAccumulator()), true);
+  const acc = createAccumulator();
+  assert.equal(handler.enforceConsistency(context.grid, acc), true);
   assert.equal(context.grid[0], valueMask(1, 3));
   assert.equal(context.grid[1], valueMask(1, 3));
+  assertTouched(acc, []);
 });
 
 await runTest('Rellik initializes with the all-different rule of its conjunction', () => {
@@ -87,17 +93,14 @@ await runTest('Rellik initializes with the all-different rule of its conjunction
 
 await runTest('cage exclusions do not leak into an alternative Or branch', () => {
   const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
-  context._grid = new Uint16Array(64);
-  context.grid.fill(valueMask(1, 2, 3, 4), 0, 4);
   const exclusions = createCellExclusions({ allUnique: false, numCells: 4 });
   const cageSum = new Sum([0, 1], 4);
   const otherSum = new Sum([0, 1], 4);
   const handler = new Or(
     new And(cageSum, new AllDifferent([0, 1])), otherSum);
   assert.equal(context.initializeHandler(handler, {
-    cellExclusions: exclusions, state: createStateAllocator(context.grid, 4),
+    cellExclusions: exclusions,
   }), true);
-  handler.postInitialize(context.grid, new ScratchPool());
   assert.ok(cageSum._flags & Sum._FLAG_CAGE);
   assert.equal(otherSum._flags & Sum._FLAG_CAGE, 0);
   context.grid[0] = context.grid[1] = valueMask(2);

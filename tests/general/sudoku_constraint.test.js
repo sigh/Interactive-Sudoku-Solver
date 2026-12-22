@@ -846,8 +846,6 @@ await runTest('shiftCells on And shifts all children', () => {
   assert.deepEqual(shifted.constraints[1].values, [3]);
 });
 
-logSuiteComplete('SudokuConstraintBase');
-
 // ============================================================================
 // Adjacency validation with var cells
 // ============================================================================
@@ -961,8 +959,6 @@ await runTest('Pair.makeFromArgs treats non-underscore items as cells', () => {
   assert.equal(constraints[1].name, 'group');
   assert.deepEqual(constraints[1].cells, ['VA2']);
 });
-
-logSuiteComplete('Adjacency validation');
 
 // ============================================================================
 // isDefinedFor
@@ -1145,8 +1141,6 @@ await runTest('Sum: allows coefficient magnitude of exactly 100', () => {
   assert.deepEqual(c.coeffs, [100, -100]);
 });
 
-logSuiteComplete('Sum constraint');
-
 // ============================================================================
 // fnToBinaryKey / binaryKeyToFnString
 // ============================================================================
@@ -1192,8 +1186,6 @@ await runTest('fnToBinaryKey with all-false function returns empty key', () => {
   const key = fnToBinaryKey(() => false, 4);
   assert.equal(key, '');
 });
-
-logSuiteComplete('fnToBinaryKey');
 
 // ============================================================================
 // NFA makeFromArgs / serialize round-trip
@@ -1244,8 +1236,6 @@ await runTest('encodedNFAToJsSpec converts encoded NFA to JS spec', () => {
   assert.equal(typeof jsSpec, 'string');
   assert.ok(jsSpec.includes('transition'), 'Expected transition function in spec');
 });
-
-logSuiteComplete('NFA serialize');
 
 // ============================================================================
 // Container getCells
@@ -1371,8 +1361,6 @@ await runTest('Or rejects ChaosConstruction (ChaosArrow)', () => {
     /Invalid constraint type in 'Or'/);
 });
 
-logSuiteComplete('CompositeConstraintBase allowed categories');
-
 // ============================================================================
 // Modular argument validation
 // ============================================================================
@@ -1393,8 +1381,6 @@ await runTest('Modular defaults to mod 3', () => {
   // stated otherwise, so the UI must offer that as the default argument.
   assert.equal(SudokuConstraint.Modular.ARGUMENT_CONFIG.default, 3);
 });
-
-logSuiteComplete('Modular argument validation');
 
 // ============================================================================
 // Diagonal argument validation
@@ -1430,8 +1416,6 @@ await runTest('Diagonal round-trips through its serialized form', () => {
     assert.equal(reparsed.direction, direction);
   }
 });
-
-logSuiteComplete('Diagonal argument validation');
 
 // ============================================================================
 // Structured Sum / geometry-based value ranges / Var member ids
@@ -1519,8 +1503,6 @@ await runTest('Var.serialize round-trips both size forms', () => {
   }
 });
 
-logSuiteComplete('Structured args and member ids');
-
 // ============================================================================
 // OutsideConstraintBase.fromCells
 // ============================================================================
@@ -1584,8 +1566,6 @@ await runTest('fromCells throws when no clue covers the cells', () => {
     () => SudokuConstraint.XSum.fromCells(7, ['R1C1', 'R2C2'], geometry),
     /No XSum clue covers cells/);
 });
-
-logSuiteComplete('OutsideConstraintBase.fromCells');
 
 // ============================================================================
 // ConnectedValues
@@ -1673,8 +1653,6 @@ await runTest('ConnectedValues is not defined without its cell group', () => {
     new SudokuConstraint.ConnectedValues('', [1]).isDefinedFor(geometry), true);
 });
 
-logSuiteComplete('ConnectedValues');
-
 // ============================================================================
 // LookAndSay
 // ============================================================================
@@ -1710,4 +1688,4 @@ await runTest('CellArgs does not mutate looped cell arrays when rebuilding a par
   assert.equal(SudokuBuilder.build(parsed).countSolutions(), 6);
 });
 
-logSuiteComplete('LookAndSay');
+logSuiteComplete('SudokuConstraint');

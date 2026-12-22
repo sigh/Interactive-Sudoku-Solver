@@ -705,17 +705,24 @@ await runTest('Sum with 0 cells and nonzero sum fails initialization', () => {
 
 // Narrow a 3-cell distinct cage summing to 24 whose cells start at `base`.
 // 7+8+9 is the only distinct triple, so each cell must end up as {7,8,9}.
+const makeHighIndexContext = (numCells) => {
+  const geometry = CellGeometry.fromGridSize(9);
+  if (numCells > geometry.numGridCells) {
+    geometry._varCellRegistry.addGroups([{ prefix: 'VT', count: numCells - geometry.numGridCells }]);
+  }
+  return new GridTestContext({ geometry });
+};
+
 const narrowCageAt = (base) => {
   const numCells = base + 3;
   const cells = [base, base + 1, base + 2];
   const handler = new Sum(cells, 24);
-  const geometry = CellGeometry.fromGridSize(9);
-  const allValues = valueMask(1, 2, 3, 4, 5, 6, 7, 8, 9);
-  const grid = new Array(numCells).fill(allValues);
-  const noopState = { allocate: () => 0 };
+  const context = makeHighIndexContext(numCells);
+  const grid = context.grid;
   assert.equal(
-    handler.initialize(
-      grid, createCellExclusions({ allUnique: true, numCells }), geometry, noopState),
+    context.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: true, numCells: context.geometry.totalCells() }),
+    }),
     true, 'Sum should initialize');
   const acc = createAccumulator();
   assert.equal(handler.enforceConsistency(grid, acc), true);
@@ -737,12 +744,12 @@ await runTest('Sum over > 255 cells maps every cell to its exclusion group', () 
   const cells = Array.from({ length: numCells }, (_, i) => i);
   const handler = new Sum(cells, 260);   // min possible sum: forces every cell to 1.
 
-  const geometry = CellGeometry.fromGridSize(9);
-  const grid = new Array(numCells).fill(valueMask(1, 2, 3, 4, 5, 6, 7, 8, 9));
-  const noopState = { allocate: () => 0 };
+  const context = makeHighIndexContext(numCells);
+  const grid = context.grid;
   assert.equal(
-    handler.initialize(
-      grid, createCellExclusions({ allUnique: false, numCells }), geometry, noopState),
+    context.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells }),
+    }),
     true, 'Sum should initialize');
 
   // Every cell belongs to a unit-coeff group, so every within-handler position

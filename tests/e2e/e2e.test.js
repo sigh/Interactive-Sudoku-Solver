@@ -81,7 +81,7 @@ const formatSeconds = (ms) => `${(ms / 1000).toFixed(2)}s`;
 const logCollectionSummary = (result, label = result.collection) => {
   const total = result.stats.total || {};
   const parts = [`${label}: ${result.stats.length} puzzles`];
-  const runtimeMs = typeof total.rumtimeMs === 'number' ? total.rumtimeMs : total.runtimeMs;
+  const runtimeMs = total.runtimeMs;
   if (typeof runtimeMs === 'number') {
     parts.push(`runtime ${formatSeconds(runtimeMs)}`);
   }

@@ -18,6 +18,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   main as lintScriptMain, lintSource, SOURCE_RULES,
@@ -27,6 +28,8 @@ import {
 } from '../../tools/dev/lint_constraints.js';
 import { TIERS } from '../../tools/lib/lint_cli.js';
 import { runSandboxToConstraint } from '../../tools/lib/sandbox_runner.js';
+
+ensureGlobalEnvironment();
 
 // Run a tool's CLI main in-process: capture stdout and the exit code it sets,
 // without letting that exit code escape into this suite's own result.

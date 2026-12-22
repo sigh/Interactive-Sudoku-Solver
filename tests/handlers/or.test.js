@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { GridTestContext, createAccumulator, valueMask, initTypedHandler, createCellExclusions } from '../helpers/grid_test_utils.js';
+import { GridTestContext, createAccumulator, assertTouched, valueMask, initTypedHandler, createCellExclusions } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
@@ -64,8 +64,15 @@ await runTest('branch union is independent of earlier calls after restoration', 
   const initial = context._grid.slice();
 
   const live = initial.slice();
-  assert.equal(handler.enforceConsistency(live, createAccumulator()), true);
+  const acc = createAccumulator();
+  assert.equal(handler.enforceConsistency(live, acc), true);
   assert.equal(live[0], valueMask(1, 2));
+  // Or does not notify pQueue from its own union loop.
+  assertTouched(acc, []);
+
+  const acc2 = createAccumulator();
+  assert.equal(handler.enforceConsistency(live, acc2), true);
+  assertTouched(acc2, []);
 
   const dead = initial.slice();
   dead[0] = valueMask(4);

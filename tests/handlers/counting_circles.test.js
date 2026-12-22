@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { GridTestContext, createAccumulator, createCellExclusions, valueMask, valueMask0 } from '../helpers/grid_test_utils.js';
+import { GridTestContext, createAccumulator, assertTouched, createCellExclusions, valueMask, valueMask0 } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
@@ -38,6 +38,8 @@ await runTest('fixed values filter combinations', () => {
   // value 2 must appear in each unfixed cell's group → both fixed to {2}.
   assert.equal(grid[1], valueMask(2));
   assert.equal(grid[2], valueMask(2));
+  // CountingCircles mutates grid without calling pQueue.addForCell.
+  assertTouched(acc, []);
 });
 
 await runTest('fail when no valid combination', () => {
@@ -65,6 +67,7 @@ await runTest('exact count fixes cells', () => {
   assert.equal(handler.enforceConsistency(grid, acc), true);
   assert.equal(grid[0], valueMask(2));
   assert.equal(grid[1], valueMask(2));
+  assertTouched(acc, []);
 });
 
 // Offset (0-indexed) tests
@@ -132,6 +135,7 @@ await runTest('offset=0: unchanged behavior', () => {
   assert.equal(handler.enforceConsistency(grid, acc), true);
   assert.equal(grid[0], valueMask(2));
   assert.equal(grid[1], valueMask(2));
+  assertTouched(acc, []);
 });
 
 // =============================================================================
@@ -156,6 +160,7 @@ await runTest('CountingCircles works when cells have fewer values than numValues
   assert.equal(handler.enforceConsistency(grid, acc), true);
   assert.equal(grid[0], valueMask(2));
   assert.equal(grid[1], valueMask(2));
+  assertTouched(acc, []);
 });
 
 // =============================================================================

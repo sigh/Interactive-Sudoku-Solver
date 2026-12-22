@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { runSolve } from '../../tools/lib/solver_analysis.js';
-import { compareSearches, assertSameSolutions } from '../../tools/lib/search_divergence.js';
-const { CandidateSelector } = await import('../../js/solver/candidate_selector.js' + self.VERSION_PARAM);
+
+ensureGlobalEnvironment();
+
+const { runSolve } = await import('../../tools/lib/solver_analysis.js');
+const { compareSearches, assertSameSolutions } = await import('../../tools/lib/search_divergence.js');
+const { CandidateSelector } = await import('../../js/solver/candidate_selector.js');
 const puzzle = { name: '4x4', input: '.Shape~4x4' };
 const budgets = { maxBacktracks: 100, maxSolutions: 1 };
 

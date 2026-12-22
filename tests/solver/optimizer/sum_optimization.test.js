@@ -202,8 +202,8 @@ await runTest('_fillInSumGap: returns empty when all cells covered', () => {
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
   const geometry = CellGeometry.fromGridSize(9);
 
-  // All 81 cells covered by sum handlers.
-  const sumHandlers = [];
+  // All 81 cells covered by a single sum handler.
+  const sumHandlers = [new SumHandlerModule.Sum(shapeAllCells(geometry), 405)];
 
   const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
   assert.deepEqual(result, []);
@@ -214,7 +214,7 @@ await runTest('_fillInSumGap: returns empty when gap too large', () => {
   const geometry = CellGeometry.fromGridSize(9);
 
   // Only 72 cells covered, gap is 9 cells (>= numValues).
-  const sumHandlers = [];
+  const sumHandlers = [new SumHandlerModule.Sum(shapeAllCells(geometry).slice(0, 72), 360)];
 
   const result = optimizer._fillInSumGap(sumHandlers, geometry, fullValueInfo(geometry));
   assert.deepEqual(result, []);
@@ -507,12 +507,14 @@ await runTest('_makeInnieOutieSumHandlers: works for square 9x9 grid', () => {
   const sumHandler1 = new SumHandlerModule.Sum(row1Cells, 45);
   const sumHandlers = [sumHandler0, sumHandler1];
 
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, true, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers(
+    sumHandlers, CellGeometry.boxRegions(geometry), geometry);
 
-  // Should generate some innie/outie handlers.
-  // The exact number depends on the algorithm, but it should be non-empty
-  // since we have complete coverage of houses.
-  assert.ok(Array.isArray(result));
+  // Two full rows inside the top band leave row 2 (cells 18-26) with sum 45.
+  const row2 = result.find(
+    h => h.cells.length === 9 && h.cells[0] === 18 && h.cells[8] === 26);
+  assert.ok(row2, 'expected derived handler for row 2');
+  assert.equal(row2.sum(), 45);
 });
 
 await runTest('_makeInnieOutieSumHandlers: generates outie for cage crossing house boundary', () => {
@@ -527,10 +529,12 @@ await runTest('_makeInnieOutieSumHandlers: generates outie for cage crossing hou
 
   const sumHandlers = [new SumHandlerModule.Sum(cageCells, cageSum)];
 
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, false, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, [], geometry);
 
-  // Should generate handlers since the cage crosses house boundaries.
-  assert.ok(Array.isArray(result));
+  // Across rows 0 and 1 (total 90), removing the 10-cell cage leaves 10..17 = 40.
+  assert.equal(result.length, 1);
+  assert.deepEqual([...result[0].cells], [10, 11, 12, 13, 14, 15, 16, 17]);
+  assert.equal(result[0].sum(), 40);
 });
 
 await runTest('_makeInnieOutieSumHandlers: computes correct sum delta for single row coverage', () => {
@@ -541,7 +545,7 @@ await runTest('_makeInnieOutieSumHandlers: computes correct sum delta for single
   const row0Cells = Array.from({ length: 9 }, (_, i) => i);
   const sumHandlers = [new SumHandlerModule.Sum(row0Cells, 45)];
 
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, false, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, [], geometry);
 
   // All generated handlers should have integer sums.
   for (const handler of result) {
@@ -550,20 +554,24 @@ await runTest('_makeInnieOutieSumHandlers: computes correct sum delta for single
   }
 });
 
-await runTest('_makeInnieOutieSumHandlers: works with box regions when hasBoxes=true', () => {
+await runTest('_makeInnieOutieSumHandlers: uses box regions when provided', () => {
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
   const geometry = CellGeometry.fromGridSize(9);
 
-  // Cover a full box (box 0: cells 0,1,2,9,10,11,18,19,20).
-  const box0Cells = [0, 1, 2, 9, 10, 11, 18, 19, 20];
-  const sumHandlers = [new SumHandlerModule.Sum(box0Cells, 45)];
+  // Box 0 plus one cell sticking into box 1 (cell 3).
+  const box0PlusOutie = [0, 1, 2, 9, 10, 11, 18, 19, 20, 3];
+  const sumHandlers = [new SumHandlerModule.Sum(box0PlusOutie, 50)];
 
-  const resultWithBoxes = optimizer._makeInnieOutieSumHandlers(sumHandlers, true, geometry);
-  const resultWithoutBoxes = optimizer._makeInnieOutieSumHandlers(sumHandlers, false, geometry);
+  const resultWithBoxes = optimizer._makeInnieOutieSumHandlers(
+    sumHandlers, CellGeometry.boxRegions(geometry), geometry);
+  const resultWithoutBoxes = optimizer._makeInnieOutieSumHandlers(
+    sumHandlers, [], geometry);
 
-  // With boxes, we should potentially get more handlers since box regions are included.
-  assert.ok(Array.isArray(resultWithBoxes));
-  assert.ok(Array.isArray(resultWithoutBoxes));
+  assert.equal(resultWithoutBoxes.length, 0);
+  const box1Rest = resultWithBoxes.find(
+    h => h.cells.length === 8 && h.cells.includes(4) && !h.cells.includes(3));
+  assert.ok(box1Rest, 'expected derived handler for remaining cells of box 1');
+  assert.equal(box1Rest.sum(), 40);
 });
 
 await runTest('_makeInnieOutieSumHandlers: handles multiple non-overlapping cages', () => {
@@ -581,7 +589,7 @@ await runTest('_makeInnieOutieSumHandlers: handles multiple non-overlapping cage
     new SumHandlerModule.Sum(row2Cells, 45),
   ];
 
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, false, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, [], geometry);
 
   assert.ok(Array.isArray(result));
   // All handlers should be Sum instances with valid sums.
@@ -594,13 +602,14 @@ await runTest('_makeInnieOutieSumHandlers: handles partial row coverage', () => 
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
   const geometry = CellGeometry.fromGridSize(9);
 
-  // Cover only part of a row.
+  // A single partial row leaves diff = 4 cells within row 0; no cross-house
+  // handler is produced.
   const partialRow = [0, 1, 2, 3, 4]; // First 5 cells of row 0
   const sumHandlers = [new SumHandlerModule.Sum(partialRow, 15)];
 
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, false, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, [], geometry);
 
-  assert.ok(Array.isArray(result));
+  assert.deepEqual(result, []);
 });
 
 await runTest('_makeInnieOutieSumHandlers: works for 4x4 grid', () => {
@@ -611,7 +620,8 @@ await runTest('_makeInnieOutieSumHandlers: works for 4x4 grid', () => {
   const row0Cells = [0, 1, 2, 3];
   const sumHandlers = [new SumHandlerModule.Sum(row0Cells, 10)];
 
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, true, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers(
+    sumHandlers, CellGeometry.boxRegions(geometry), geometry);
 
   assert.ok(Array.isArray(result));
   for (const handler of result) {
@@ -631,7 +641,8 @@ await runTest('_makeInnieOutieSumHandlers: works for 6x6 grid', () => {
     new SumHandlerModule.Sum(row1Cells, 21),
   ];
 
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, true, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers(
+    sumHandlers, CellGeometry.boxRegions(geometry), geometry);
 
   assert.ok(Array.isArray(result));
   for (const handler of result) {
@@ -644,17 +655,15 @@ await runTest('_makeInnieOutieSumHandlers: 4x6 grid only processes row regions',
   const geometry = CellGeometry.fromGridSize(4, 6);
 
   // For 4x6: rows have 6 cells (houses), columns have 4 cells (not houses).
-  // _overlapRegions should only return row regions.
+  // Cover row 0 plus cell 6 (row 1) so row 0+1 minus the cage yields [7..11].
+  const cageCells = [0, 1, 2, 3, 4, 5, 6];
+  const sumHandlers = [new SumHandlerModule.Sum(cageCells, 25)];
 
-  // Create a sum handler covering first row.
-  const row0Cells = Array.from({ length: 6 }, (_, i) => i);
-  const sumHandler = new SumHandlerModule.Sum(row0Cells, 21);
-  const sumHandlers = [sumHandler];
+  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, [], geometry);
 
-  // This should not crash and should only use row-based innie/outie logic.
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, true, geometry);
-
-  assert.ok(Array.isArray(result));
+  assert.equal(result.length, 1);
+  assert.deepEqual([...result[0].cells], [7, 8, 9, 10, 11]);
+  assert.equal(result[0].sum(), 17);
 });
 
 await runTest('_makeInnieOutieSumHandlers: 6x4 grid only processes column regions', () => {
@@ -662,17 +671,15 @@ await runTest('_makeInnieOutieSumHandlers: 6x4 grid only processes column region
   const geometry = CellGeometry.fromGridSize(6, 4);
 
   // For 6x4: columns have 6 cells (houses), rows have 4 cells (not houses).
-  // _overlapRegions should only return column regions.
+  // Cover col 0 plus cell 1 (col 1) so col 0+1 minus the cage yields [5,9,13,17,21].
+  const cageCells = [0, 4, 8, 12, 16, 20, 1];
+  const sumHandlers = [new SumHandlerModule.Sum(cageCells, 24)];
 
-  // Create a sum handler covering first column.
-  const col0Cells = Array.from({ length: 6 }, (_, i) => i * 4);
-  const sumHandler = new SumHandlerModule.Sum(col0Cells, 21);
-  const sumHandlers = [sumHandler];
+  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, [], geometry);
 
-  // This should not crash and should only use column-based innie/outie logic.
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, true, geometry);
-
-  assert.ok(Array.isArray(result));
+  assert.equal(result.length, 1);
+  assert.deepEqual([...result[0].cells], [5, 9, 13, 17, 21]);
+  assert.equal(result[0].sum(), 18);
 });
 
 await runTest('_makeInnieOutieSumHandlers: effective value info processes restricted rows', () => {
@@ -685,7 +692,7 @@ await runTest('_makeInnieOutieSumHandlers: effective value info processes restri
   const sumHandlers = [row0Handler, mixedHandler];
 
   const result = optimizer._makeInnieOutieSumHandlers(
-    sumHandlers, false, geometry, 4, 14);
+    sumHandlers, [], geometry, 4, 14);
 
   const diffHandler = result.find(
     h => h.cells.length === 2 && h.cells.includes(7) && h.cells.includes(16));
@@ -698,7 +705,7 @@ await runTest('_makeInnieOutieSumHandlers: empty sum handlers returns empty', ()
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
   const geometry = CellGeometry.fromGridSize(9);
 
-  const result = optimizer._makeInnieOutieSumHandlers([], false, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers([], [], geometry);
 
   assert.deepEqual(result, []);
 });
@@ -715,7 +722,7 @@ await runTest('_makeInnieOutieSumHandlers: sum calculation uses correct house su
   const sumHandler = new SumHandlerModule.Sum(partialRowCells, 15);
   const sumHandlers = [sumHandler];
 
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, false, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, [], geometry);
 
   // Check that any generated handlers have reasonable sums.
   for (const handler of result) {
@@ -733,7 +740,7 @@ await runTest('_makeInnieOutieSumHandlers: handler entirely outside grid produce
   const outsideHandler = new SumHandlerModule.Sum([16, 17, 18, 19], 20);
   const sumHandlers = [outsideHandler];
 
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, false, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, [], geometry);
   assert.deepEqual(result, []);
 });
 
@@ -746,7 +753,7 @@ await runTest('_makeInnieOutieSumHandlers: mixed handler produces correct constr
   const mixedHandler = new SumHandlerModule.Sum([4, 5, 6, 16], 15);
   const sumHandlers = [gridHandler, mixedHandler];
 
-  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, false, geometry);
+  const result = optimizer._makeInnieOutieSumHandlers(sumHandlers, [], geometry);
 
   // After 2 rows, pieces region = {0-6, 16}, super region = {0-7}.
   // diffA = {7}, diffB = {16}, sumDelta = -20 + 25 = 5.
@@ -762,10 +769,9 @@ await runTest('_makeInnieOutieSumHandlers: mixed handler produces correct constr
   const diffHandler = result.find(
     h => h.cells.length === 2
       && h.cells.includes(7) && h.cells.includes(16));
-  if (diffHandler) {
-    // |sumDelta| = 5 regardless of sign convention.
-    assert.equal(Math.abs(diffHandler.sum()), 5);
-  }
+  assert.ok(diffHandler, 'expected {7, 16} diff handler');
+  // |sumDelta| = 5 regardless of sign convention.
+  assert.equal(Math.abs(diffHandler.sum()), 5);
 });
 
 // =============================================================================

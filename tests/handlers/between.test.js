@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { GridTestContext, createAccumulator, createCellExclusions, valueMask } from '../helpers/grid_test_utils.js';
+import { GridTestContext, createAccumulator, assertTouched, createCellExclusions, valueMask } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
@@ -23,6 +23,8 @@ await runTest('enforce clamps mids between endpoints', () => {
     assert.equal(grid[i] & valueMask(1), 0, `mid cell ${i} should not contain 1`);
     assert.equal(grid[i] & valueMask(6), 0, `mid cell ${i} should not contain 6`);
   }
+  // Between only forwards pQueue notifications from its inner BinaryConstraint on the ends.
+  assertTouched(acc, []);
 });
 
 await runTest('fail when no valid intermediate range', () => {
@@ -66,6 +68,12 @@ await runTest('init constrains endpoints via binary with exclusion groups', () =
   // Mids are mutually exclusive (group of 2) → min_ends_delta=3 → only (1,4)/(4,1).
   assert.equal(grid[0], valueMask(1, 4));
   assert.equal(grid[3], valueMask(1, 4));
+  // BinaryConstraint notifies endpoints [0, 3] and common-peer mids [1, 2].
+  assertTouched(acc, [0, 1, 2, 3]);
+
+  const acc2 = createAccumulator();
+  assert.equal(handler.enforceConsistency(grid, acc2), true);
+  assertTouched(acc2, []);
 });
 
 await runTest('empty middle does not require an endpoint gap', () => {

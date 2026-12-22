@@ -5,6 +5,7 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
   createAccumulator,
+  assertTouched,
   valueMask,
 } from '../helpers/grid_test_utils.js';
 
@@ -33,6 +34,8 @@ await runTest('PerfectAllDifferent should detect and fix hidden singles', () => 
 
   assert.equal(result, true);
   assert.equal(grid[0], valueMask(1), 'cell 0 should be fixed to hidden single');
+  // PerfectAllDifferent does not notify pQueue when fixing a hidden single.
+  assertTouched(acc, []);
 });
 
 await runTest('PerfectAllDifferent should fail when required value missing from all cells', () => {
@@ -69,6 +72,7 @@ await runTest('PerfectAllDifferent should not modify cells when no hidden single
   for (let i = 0; i < 9; i++) {
     assert.equal(grid[i], valueMask(1, 2, 3, 4, 5, 6, 7, 8, 9));
   }
+  assertTouched(acc, []);
 });
 
 await runTest('PerfectAllDifferent should pass when all cells have distinct fixed values', () => {
@@ -156,6 +160,8 @@ await runTest('PerfectAllDifferent should handle restricted value sets', () => {
 
   assert.equal(result, true);
   assert.equal(grid[0], valueMask(1), 'cell 0 should be fixed to hidden single');
+  // PerfectAllDifferent does not notify pQueue when fixing a hidden single.
+  assertTouched(acc, []);
 });
 
 await runTest('PerfectAllDifferent should fail when required value is missing', () => {

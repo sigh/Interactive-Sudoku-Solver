@@ -6,6 +6,7 @@ import {
   GridTestContext,
   createCellExclusions,
   createAccumulator,
+  assertTouched,
   valueMask,
   valueMask0,
 } from '../helpers/grid_test_utils.js';
@@ -311,6 +312,12 @@ await runTest('RequiredValues offset: enforceConsistency finds hidden single wit
   assert.equal(result, true);
   // 2 is a hidden single in cell 1 → cell 1 fixed to 2.
   assert.equal(grid[1], valueMask0(2));
+  // RequiredValues does not notify pQueue when fixing a hidden single.
+  assertTouched(acc, []);
+
+  const acc2 = createAccumulator();
+  assert.equal(handler.enforceConsistency(grid, acc2), true);
+  assertTouched(acc2, []);
 });
 
 await runTest('RequiredValues offset: enforceConsistency detects missing value with offset -1', () => {

@@ -211,13 +211,11 @@ await runTest('ConnectedValues: full-grid var cell group uses grid adjacency', (
   const varCells = geometry.varCellsForGroup('VL');
   const handler = new ConnectedValues(geometry.numGridCells, varCells[0], new Map([[[1], 0]]));
 
-  const grid = new Array(geometry.totalCells()).fill(context.lookupTables.allValues);
+  const grid = context.grid;
   const cellExclusions = createCellExclusions({
     allUnique: false, numCells: geometry.totalCells(),
   });
-  assert.equal(
-    handler.initialize(grid, cellExclusions, geometry, createStateAllocator(grid)),
-    true);
+  assert.equal(context.initializeHandler(handler, { cellExclusions }), true);
 
   // Var cells at grid positions 0 and 15, split by a barrier at positions 4-7.
   const offset = varCells[0];
@@ -237,12 +235,10 @@ await runTest('ConnectedValues: handler size must match the var cell group', () 
   ]);
   const handler = new ConnectedValues(
     geometry.numGridCells, geometry.varCellsForGroup('VP')[0], new Map([[[1], 0]]));
-  const grid = new Array(geometry.totalCells()).fill(context.lookupTables.allValues);
   assert.throws(
-    () => handler.initialize(
-      grid,
-      createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-      geometry, createStateAllocator(grid)),
+    () => context.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+    }),
     InvalidConstraintError);
 });
 
@@ -255,12 +251,11 @@ await runTest('ConnectedValues: var cell group smaller than the grid works', () 
   ]);
   const offset = geometry.varCellsForGroup('VS')[0];
   const handler = new ConnectedValues(6, offset, new Map([[[1], 0]]));
-  const grid = new Array(geometry.totalCells()).fill(context.lookupTables.allValues);
+  const grid = context.grid;
   assert.equal(
-    handler.initialize(
-      grid,
-      createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-      geometry, createStateAllocator(grid)),
+    context.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+    }),
     true);
 
   const setValue1 = (...positions) => {
@@ -284,12 +279,10 @@ await runTest('ConnectedValues: an offset inside a var cell group is rejected', 
   ]);
   const handler = new ConnectedValues(
     geometry.numGridCells, geometry.varCellsForGroup('VM')[1], new Map([[[1], 0]]));
-  const grid = new Array(geometry.totalCells()).fill(context.lookupTables.allValues);
   assert.throws(
-    () => handler.initialize(
-      grid,
-      createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-      geometry, createStateAllocator(grid)),
+    () => context.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+    }),
     InvalidConstraintError);
 });
 
@@ -302,12 +295,11 @@ await runTest('ConnectedValues: var group uses its own column count, not the gri
   ]);
   const offset = geometry.varCellsForGroup('VW')[0];
   const handler = new ConnectedValues(16, offset, new Map([[[1], 0]]));
-  const grid = new Array(geometry.totalCells()).fill(context.lookupTables.allValues);
+  const grid = context.grid;
   assert.equal(
-    handler.initialize(
-      grid,
-      createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-      geometry, createStateAllocator(grid)),
+    context.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+    }),
     true);
 
   // Positions 0 and 8 are vertically adjacent in the 2x8 layout (one region);

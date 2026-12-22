@@ -5,6 +5,7 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
   createAccumulator,
+  assertTouched,
   valueMask,
 } from '../helpers/grid_test_utils.js';
 
@@ -36,6 +37,12 @@ await runTest('DutchFlatmateLine should remove target from a cell with no valid 
   assert.equal(result, true);
   assert.equal(grid[1] & valueMask(5), 0, 'target value should be removed');
   assert.equal(grid[1], valueMask(6), 'other values should remain');
+  // DutchFlatmateLine mutates grid without calling pQueue.addForCell.
+  assertTouched(acc, []);
+
+  const acc2 = createAccumulator();
+  assert.equal(handler.enforceConsistency(grid, acc2), true);
+  assertTouched(acc2, []);
 });
 
 await runTest('DutchFlatmateLine should fail if removing target wipes out a cell', () => {

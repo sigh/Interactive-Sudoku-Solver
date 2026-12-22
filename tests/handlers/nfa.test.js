@@ -2,15 +2,35 @@ import assert from 'node:assert/strict';
 
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { createAccumulator, assertTouched, valueMask } from '../helpers/grid_test_utils.js';
+import {
+  GridTestContext,
+  createAccumulator,
+  assertTouched,
+  valueMask,
+} from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
+const { CellGeometry } = await import('../../js/cell_geometry.js');
 const { NFA, regexToNFA, javascriptSpecToNFA, SEGMENT_BREAK } = await import('../../js/nfa_builder.js');
 const { compressNFA, NFAConstraint } = await import('../../js/solver/nfa_handler.js');
+const { RandomIntGenerator } = await import('../../js/util.js');
 
-// A minimal geometry stub: initialize() only reads numValues.
-const geometry = (numValues) => ({ numValues });
+const makeNfaContext = (numCells, numValues, stateSlack = 256) => {
+  const cols = Math.min(numCells, numValues);
+  const geometry = CellGeometry.fromGridSize(1, cols, numValues);
+  if (numCells > cols) {
+    geometry._varCellRegistry.addGroups([{ prefix: 'VN', count: numCells - cols }]);
+  }
+  return new GridTestContext({ geometry, stateSlack });
+};
+
+const initNfa = (segments, cnfa, numCells, numValues) => {
+  const context = makeNfaContext(numCells, numValues);
+  const handler = new NFAConstraint(segments, cnfa);
+  assert.equal(context.initializeHandler(handler), true);
+  return { context, handler, grid: context.grid };
+};
 
 const findStartingStateIndex = (cnfa) => {
   for (let i = 0; i < cnfa.numStates; i++) {
@@ -127,10 +147,7 @@ await runTest('compressNFA should reject NFAs with more than 16 symbols', () => 
 await runTest('NFAConstraint should prune cells to supported values', () => {
   const nfa = regexToNFA('12', 4);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[4, 7]], cnfa);
-
-  const allValues = valueMask(1, 2, 3, 4);
-  const grid = Array(8).fill(allValues);
+  const { handler, grid } = initNfa([[4, 7]], cnfa, 8, 4);
   const accumulator = createAccumulator();
 
   const result = handler.enforceConsistency(grid, accumulator);
@@ -143,9 +160,8 @@ await runTest('NFAConstraint should prune cells to supported values', () => {
 await runTest('NFAConstraint should return false when no valid path exists', () => {
   const nfa = regexToNFA('12', 4);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { handler, grid } = initNfa([[0, 1]], cnfa, 2, 4);
 
-  const grid = [0, 0];
   grid[0] = valueMask(2);
   grid[1] = valueMask(2);
   const accumulator = { addForCell() { throw new Error('should not be called'); } };
@@ -157,9 +173,8 @@ await runTest('NFAConstraint should return false when no valid path exists', () 
 await runTest('NFAConstraint should not touch cells already at supported values', () => {
   const nfa = regexToNFA('12', 4);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { handler, grid } = initNfa([[0, 1]], cnfa, 2, 4);
 
-  const grid = [0, 0];
   grid[0] = valueMask(1);
   grid[1] = valueMask(2);
   const accumulator = createAccumulator();
@@ -172,10 +187,8 @@ await runTest('NFAConstraint should not touch cells already at supported values'
 await runTest('NFAConstraint should report only changed cells', () => {
   const nfa = regexToNFA('12', 4);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { handler, grid } = initNfa([[0, 1]], cnfa, 2, 4);
 
-  const allValues = valueMask(1, 2, 3, 4);
-  const grid = [allValues, allValues];
   grid[0] = valueMask(1); // Already constrained
   const accumulator = createAccumulator();
 
@@ -190,10 +203,9 @@ await runTest('NFAConstraint should report only changed cells', () => {
 await runTest('NFAConstraint forward pass should fail when first cell has no valid transition', () => {
   const nfa = regexToNFA('12', 2);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { handler, grid } = initNfa([[0, 1]], cnfa, 2, 2);
 
   // First cell only allows 2, but NFA requires 1 first
-  const grid = [0, 0];
   grid[0] = valueMask(2);
   grid[1] = valueMask(1, 2);
   const accumulator = createAccumulator();
@@ -205,9 +217,8 @@ await runTest('NFAConstraint forward pass should fail when first cell has no val
 await runTest('NFAConstraint forward pass should fail when middle cell blocks path', () => {
   const nfa = regexToNFA('123', 3);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1, 2]], cnfa);
+  const { handler, grid } = initNfa([[0, 1, 2]], cnfa, 3, 3);
 
-  const grid = [0, 0, 0];
   grid[0] = valueMask(1);
   grid[1] = valueMask(3); // Should be 2
   grid[2] = valueMask(1, 2, 3);
@@ -221,9 +232,8 @@ await runTest('NFAConstraint forward pass tracks reachable states through NFA', 
   // With alternation, multiple states may be reachable
   const nfa = regexToNFA('(12|13)', 3);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { handler, grid } = initNfa([[0, 1]], cnfa, 2, 3);
 
-  const grid = [0, 0];
   grid[0] = valueMask(1);
   grid[1] = valueMask(2, 3);
   const accumulator = createAccumulator();
@@ -241,10 +251,9 @@ await runTest('NFAConstraint forward pass tracks reachable states through NFA', 
 await runTest('NFAConstraint backward pass should fail when final states are not accepting', () => {
   const nfa = regexToNFA('123', 3);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1, 2]], cnfa);
+  const { handler, grid } = initNfa([[0, 1, 2]], cnfa, 3, 3);
 
   // Path 121 - reaches a state but not an accepting one
-  const grid = [0, 0, 0];
   grid[0] = valueMask(1);
   grid[1] = valueMask(2);
   grid[2] = valueMask(1); // Should be 3 to reach accepting
@@ -258,20 +267,20 @@ await runTest('NFAConstraint backward pass should drop non-accepting final state
   // After `11` the automaton is in the (non-accepting) `1*` loop, which reaches
   // the final layer; only `12` is accepted.
   const cnfa = compressNFA(regexToNFA('1*2', 2));
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { handler, grid } = initNfa([[0, 1]], cnfa, 2, 2);
 
-  const grid = [valueMask(1, 2), valueMask(1, 2)];
+  grid[0] = valueMask(1, 2);
+  grid[1] = valueMask(1, 2);
   assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
-  assert.deepEqual(grid, [valueMask(1), valueMask(2)]);
+  assert.deepEqual([...grid.subarray(0, 2)], [valueMask(1), valueMask(2)]);
 });
 
 await runTest('NFAConstraint backward pass should prune values not reaching accepting state', () => {
   const nfa = regexToNFA('(12|34)', 4);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { handler, grid } = initNfa([[0, 1]], cnfa, 2, 4);
 
   // Last cell is 2, so first cell must be 1 (not 3)
-  const grid = [0, 0];
   grid[0] = valueMask(1, 3);
   grid[1] = valueMask(2);
   const accumulator = createAccumulator();
@@ -284,10 +293,9 @@ await runTest('NFAConstraint backward pass should prune values not reaching acce
 await runTest('NFAConstraint backward pass should prune unreachable states', () => {
   const nfa = regexToNFA('1[23]', 3);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { handler, grid } = initNfa([[0, 1]], cnfa, 2, 3);
 
   // Second cell only allows 2
-  const grid = [0, 0];
   grid[0] = valueMask(1, 2, 3);
   grid[1] = valueMask(2);
   const accumulator = createAccumulator();
@@ -315,16 +323,17 @@ await runTest('NFAConstraint keeps filtering states after all values have suppor
   nfa.addTransition(42, 43, symbols[2], symbols[3]);
   const cnfa = compressNFA(nfa);
   assert.ok(cnfa.numStates > 32, 'exercise more than one state-set word');
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { handler, grid } = initNfa([[0, 1]], cnfa, 2, 4);
   const both = valueMask(1, 2);
-  const grid = [valueMask(1, 2, 3, 4), both];
+  grid[0] = valueMask(1, 2, 3, 4);
+  grid[1] = both;
   assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
-  assert.deepEqual(grid, [both, both]);
+  assert.deepEqual([...grid.subarray(0, 2)], [both, both]);
 
   // Reuse the filtered layers with only the later supported path left.
   grid[0] = valueMask(2);
   assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
-  assert.deepEqual(grid, [valueMask(2), both]);
+  assert.deepEqual([...grid.subarray(0, 2)], [valueMask(2), both]);
 });
 
 // =============================================================================
@@ -334,10 +343,7 @@ await runTest('NFAConstraint keeps filtering states after all values have suppor
 await runTest('NFAConstraint should work with non-contiguous cell indices', () => {
   const nfa = regexToNFA('12', 4);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[5, 10]], cnfa);
-
-  const allValues = valueMask(1, 2, 3, 4);
-  const grid = new Array(15).fill(allValues);
+  const { handler, grid } = initNfa([[5, 10]], cnfa, 15, 4);
   const accumulator = createAccumulator();
 
   const result = handler.enforceConsistency(grid, accumulator);
@@ -351,10 +357,7 @@ await runTest('NFAConstraint should work with non-contiguous cell indices', () =
 await runTest('NFAConstraint should handle single cell', () => {
   const nfa = regexToNFA('[12]', 4);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0]], cnfa);
-
-  const allValues = valueMask(1, 2, 3, 4);
-  const grid = [allValues];
+  const { handler, grid } = initNfa([[0]], cnfa, 1, 4);
   const accumulator = createAccumulator();
 
   const result = handler.enforceConsistency(grid, accumulator);
@@ -375,10 +378,7 @@ await runTest('NFAConstraint should check acceptance on zero-step lines', () => 
 await runTest('NFAConstraint should handle longer cell sequences', () => {
   const nfa = regexToNFA('1234', 4);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1, 2, 3]], cnfa);
-
-  const allValues = valueMask(1, 2, 3, 4);
-  const grid = [allValues, allValues, allValues, allValues];
+  const { handler, grid } = initNfa([[0, 1, 2, 3]], cnfa, 4, 4);
   const accumulator = createAccumulator();
 
   const result = handler.enforceConsistency(grid, accumulator);
@@ -396,30 +396,28 @@ await runTest('NFAConstraint should handle longer cell sequences', () => {
 await runTest('NFAConstraint should be reusable across multiple calls', () => {
   const nfa = regexToNFA('12', 4);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1]], cnfa);
-
-  const allValues = valueMask(1, 2, 3, 4);
+  const { context, handler } = initNfa([[0, 1]], cnfa, 2, 4);
 
   // First call
-  const grid1 = [allValues, allValues];
+  const grid1 = context.grid.slice();
   assert.equal(handler.enforceConsistency(grid1, createAccumulator()), true);
   assert.equal(grid1[0], valueMask(1));
 
   // Second call with different grid
-  const grid2 = [0, 0];
+  const grid2 = context.grid.slice();
   grid2[0] = valueMask(1, 2);
   grid2[1] = valueMask(2, 3);
   assert.equal(handler.enforceConsistency(grid2, createAccumulator()), true);
   assert.equal(grid2[0], valueMask(1));
 
   // Third call that fails
-  const grid3 = [0, 0];
+  const grid3 = context.grid.slice();
   grid3[0] = valueMask(2);
   grid3[1] = valueMask(2);
   assert.equal(handler.enforceConsistency(grid3, createAccumulator()), false);
 
   // Fourth call should still work after failure
-  const grid4 = [0, 0];
+  const grid4 = context.grid.slice();
   grid4[0] = valueMask(1, 2);
   grid4[1] = valueMask(1, 2);
   assert.equal(handler.enforceConsistency(grid4, createAccumulator()), true);
@@ -429,16 +427,16 @@ await runTest('NFAConstraint should be reusable across multiple calls', () => {
 await runTest('NFAConstraint should not be affected by earlier calls', () => {
   const nfa = regexToNFA('(12|21)', 2);
   const cnfa = compressNFA(nfa);
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { context, handler } = initNfa([[0, 1]], cnfa, 2, 2);
 
   // First call with specific values
-  const grid1 = [0, 0];
+  const grid1 = context.grid.slice();
   grid1[0] = valueMask(1);
   grid1[1] = valueMask(2);
   assert.equal(handler.enforceConsistency(grid1, createAccumulator()), true);
 
   // Second call with different valid values - should not be affected by first
-  const grid2 = [0, 0];
+  const grid2 = context.grid.slice();
   grid2[0] = valueMask(2);
   grid2[1] = valueMask(1);
   assert.equal(handler.enforceConsistency(grid2, createAccumulator()), true);
@@ -447,14 +445,6 @@ await runTest('NFAConstraint should not be affected by earlier calls', () => {
 // =============================================================================
 // NFAConstraint memoization
 // =============================================================================
-
-// Mulberry32: a small seeded PRNG so failures are reproducible.
-const makeRng = (seed) => () => {
-  seed = (seed + 0x6D2B79F5) | 0;
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
 
 const randomSubset = (rng, mask) => {
   let subset = 0;
@@ -507,7 +497,8 @@ const recordingAccumulator = () => {
 };
 
 await runTest('NFAConstraint memoized calls match a fresh handler', () => {
-  const rng = makeRng(12345);
+  const prng = new RandomIntGenerator(12345);
+  const rng = () => prng.randomInt(0x7fffffff) / 0x80000000;
   const numValues = 6;
   const allValues = (1 << numValues) - 1;
   let callsCompared = 0;
@@ -526,23 +517,23 @@ await runTest('NFAConstraint memoized calls match a fresh handler', () => {
       segments[segments.length - 1].push(c);
     }
     if (rng() < 0.2) segments[segments.length - 1].push(0);
-    const makeHandler = () => {
-      const handler = new NFAConstraint(segments, cnfa);
-      handler.initialize(null, null, geometry(numValues), null);
-      return handler;
-    };
-    const memoHandler = makeHandler();
+    const makeContext = () => makeNfaContext(numCells, numValues, 0);
+    const memoContext = makeContext();
+    const memoHandler = new NFAConstraint(segments, cnfa);
+    assert.equal(memoContext.initializeHandler(memoHandler), true);
 
     // Simulate a search: narrow cells, re-run, and sometimes jump back to an
     // earlier grid (widening) or an unrelated one.
-    const history = [new Array(numCells).fill(allValues)];
+    const history = [memoContext.grid.slice()];
     let grid = history[0].slice();
     for (let step = 0; step < 60; step++) {
       const r = rng();
       if (r < 0.15 && history.length) {
         grid = history[Math.floor(rng() * history.length)].slice();
       } else if (r < 0.2) {
-        grid = grid.map(() => randomSubset(rng, allValues) || allValues);
+        for (let c = 0; c < numCells; c++) {
+          grid[c] = randomSubset(rng, allValues) || allValues;
+        }
       } else if (r < 0.9) {
         // Narrow a few cells, so some calls see several separate changes.
         const numNarrowed = 1 + Math.floor(rng() * 3);
@@ -553,9 +544,12 @@ await runTest('NFAConstraint memoized calls match a fresh handler', () => {
       }
       // Otherwise re-run on an identical grid.
 
+      const freshContext = makeContext();
+      const freshHandler = new NFAConstraint(segments, cnfa);
+      freshContext.initializeHandler(freshHandler);
       const expectedGrid = grid.slice();
       const expectedAcc = recordingAccumulator();
-      const expected = makeHandler().enforceConsistency(expectedGrid, expectedAcc);
+      const expected = freshHandler.enforceConsistency(expectedGrid, expectedAcc);
 
       const actualAcc = recordingAccumulator();
       const actual = memoHandler.enforceConsistency(grid, actualAcc);
@@ -582,16 +576,19 @@ await runTest('NFAConstraint recomputes after a cell regains values', () => {
   // `(12|34)`: fixing cell 1 to 2 forces cell 0 to 1. Widening cell 1 again
   // must restore cell 0's support for 3, even though the memo says otherwise.
   const cnfa = compressNFA(regexToNFA('(12|34)', 4));
-  const handler = new NFAConstraint([[0, 1]], cnfa);
+  const { context, handler } = initNfa([[0, 1]], cnfa, 2, 4);
   const allValues = valueMask(1, 2, 3, 4);
 
-  const grid1 = [allValues, valueMask(2)];
+  const grid1 = context.grid.slice();
+  grid1[1] = valueMask(2);
   assert.equal(handler.enforceConsistency(grid1, createAccumulator()), true);
-  assert.deepEqual(grid1, [valueMask(1), valueMask(2)]);
+  assert.deepEqual([...grid1.subarray(0, 2)], [valueMask(1), valueMask(2)]);
 
-  const grid2 = [allValues, valueMask(2, 4)];
+  const grid2 = context.grid.slice();
+  grid2[0] = allValues;
+  grid2[1] = valueMask(2, 4);
   assert.equal(handler.enforceConsistency(grid2, createAccumulator()), true);
-  assert.deepEqual(grid2, [valueMask(1, 3), valueMask(2, 4)]);
+  assert.deepEqual([...grid2.subarray(0, 2)], [valueMask(1, 3), valueMask(2, 4)]);
 });
 
 await runTest('NFAConstraint memo reuse handles 31/32/33/63/64-state bit-31 boundaries', () => {
@@ -632,19 +629,20 @@ await runTest('NFAConstraint memo reuse handles 31/32/33/63/64-state bit-31 boun
     const cnfa = compressNFA(nfa);
     assert.equal(cnfa.numStates, numStates);
     const cells = Array.from({ length: numCells }, (_, i) => i);
-    const reused = new NFAConstraint([cells], cnfa);
-    assert.equal(reused.initialize(null, null, geometry(3), null), true);
+    const { context: reusedCtx, handler: reused } = initNfa([cells], cnfa, numCells, 3);
 
     for (const seq of sequences) {
-      const gReused = seq.slice();
-      const gFresh = seq.slice();
-      const fresh = new NFAConstraint([cells], cnfa);
-      fresh.initialize(null, null, geometry(3), null);
+      const gReused = reusedCtx.grid.slice();
+      gReused.set(seq, 0);
+      const { context: freshCtx, handler: fresh } = initNfa([cells], cnfa, numCells, 3);
+      const gFresh = freshCtx.grid.slice();
+      gFresh.set(seq, 0);
 
       const okReused = reused.enforceConsistency(gReused, createAccumulator());
       const okFresh = fresh.enforceConsistency(gFresh, createAccumulator());
       assert.equal(okReused, okFresh, `ok mismatch for ${numStates} states`);
-      assert.deepEqual(gReused, gFresh, `grid mismatch for ${numStates} states`);
+      assert.deepEqual([...gReused.subarray(0, numCells)], [...gFresh.subarray(0, numCells)],
+        `grid mismatch for ${numStates} states`);
     }
   }
 });
@@ -658,26 +656,29 @@ await runTest('initialize accepts a single-segment NFA over a subset of digits',
   // (9). The unused digits just get pruned, so this must not throw.
   const cnfa = compressNFA(regexToNFA('[1-5]*', 9));
   assert.equal(cnfa.numSymbols, 5);
+  const context = new GridTestContext({ gridSize: [1, 9], numValues: 9 });
   const handler = new NFAConstraint([[0]], cnfa);
 
-  assert.equal(handler.initialize(null, null, geometry(9), null), true);
+  assert.equal(context.initializeHandler(handler), true);
 });
 
 await runTest('initialize accepts a single-segment NFA regardless of symbol count', () => {
   const cnfa = compressNFA(regexToNFA('12', 9));
+  const context = new GridTestContext({ gridSize: [1, 9], numValues: 9 });
   const handler = new NFAConstraint([[0, 1]], cnfa);
 
-  assert.equal(handler.initialize(null, null, geometry(9), null), true);
+  assert.equal(context.initializeHandler(handler), true);
 });
 
 await runTest('initialize rejects a multi-segment NFA lacking the segment-break symbol', () => {
   // A plain regex has no segment-break symbol, so numSymbols (2) < numValues + 1.
   // Assembling it across two segments must be rejected.
   const cnfa = compressNFA(regexToNFA('12', 9));
+  const context = new GridTestContext({ gridSize: [1, 9], numValues: 9 });
   const handler = new NFAConstraint([[0], [1]], cnfa);
 
   assert.throws(
-    () => handler.initialize(null, null, geometry(9), null),
+    () => context.initializeHandler(handler),
     /multiSegment/);
 });
 
@@ -691,9 +692,10 @@ await runTest('initialize accepts a correctly compiled multi-segment NFA', () =>
   // numSymbols == numValues + 1.
   const cnfa = compressNFA(javascriptSpecToNFA(spec, 4, { multiSegment: true }));
   assert.equal(cnfa.numSymbols, 5);
+  const context = new GridTestContext({ gridSize: [1, 4], numValues: 4 });
   const handler = new NFAConstraint([[0], [1]], cnfa);
 
-  assert.equal(handler.initialize(null, null, geometry(4), null), true);
+  assert.equal(context.initializeHandler(handler), true);
 });
 
 // =============================================================================

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { runSolve } from '../../tools/lib/solver_analysis.js';
-import { observeSolver, compareSnapshots } from '../../tools/lib/search_observer.js';
+
+ensureGlobalEnvironment();
+
+const { runSolve } = await import('../../tools/lib/solver_analysis.js');
+const { observeSolver, compareSnapshots } = await import('../../tools/lib/search_observer.js');
 
 const puzzle = { name: '4x4', input: '.Shape~4x4' };
 // Chaos Construction adds region cells, searched by placement.

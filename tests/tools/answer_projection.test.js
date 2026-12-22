@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { runSolve } from '../../tools/lib/solver_analysis.js';
+
+ensureGlobalEnvironment();
+
+const { runSolve } = await import('../../tools/lib/solver_analysis.js');
 
 const budgets = { maxBacktracks: 100, maxSolutions: 0 };
 const puzzle = (given = '') => ({

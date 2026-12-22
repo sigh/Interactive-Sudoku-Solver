@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { GridTestContext, createAccumulator, valueMask, valueMask0 } from '../helpers/grid_test_utils.js';
+import { GridTestContext, createAccumulator, assertTouched, valueMask, valueMask0 } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
@@ -36,6 +36,12 @@ await runTest('non-loop requires zero start - single cell', () => {
   const acc = createAccumulator();
   assert.equal(handler.enforceConsistency(grid, acc), true);
   assert.equal(grid[0], valueMask(3), 'only value 3 makes partial sum = 3');
+  // SumLine mutates grid without calling pQueue.addForCell.
+  assertTouched(acc, []);
+
+  const acc2 = createAccumulator();
+  assert.equal(handler.enforceConsistency(grid, acc2), true);
+  assertTouched(acc2, []);
 });
 
 await runTest('fail when partial sum impossible', () => {

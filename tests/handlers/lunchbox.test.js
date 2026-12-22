@@ -5,6 +5,7 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
   createAccumulator,
+  assertTouched,
   valueMask,
 } from '../helpers/grid_test_utils.js';
 
@@ -323,15 +324,16 @@ await runTest('Lunchbox should accumulate changes', () => {
 
   const grid = context.grid;
   grid[0] = valueMask(1);
-  grid[1] = valueMask(2, 3); // Should be pruned based on constraints
-  grid[2] = valueMask(3);
-  grid[3] = valueMask(4);
+  grid[1] = valueMask(2, 3);
+  grid[2] = valueMask(4);
+  grid[3] = valueMask(2, 3);
   const acc = createAccumulator();
 
-  handler.enforceConsistency(grid, acc);
-
-  // Any pruning should result in accumulated changes
-  // (The exact pruning depends on constraint logic)
+  const result = handler.enforceConsistency(grid, acc);
+  assert.equal(result, true);
+  assert.equal(grid[1], valueMask(2));
+  assert.equal(grid[3], valueMask(3));
+  assertTouched(acc, [1, 3]);
 });
 
 // =============================================================================

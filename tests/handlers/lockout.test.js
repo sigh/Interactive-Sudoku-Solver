@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { GridTestContext, createAccumulator, valueMask } from '../helpers/grid_test_utils.js';
+import { GridTestContext, createAccumulator, assertTouched, valueMask } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
@@ -18,6 +18,11 @@ await runTest('enforce constrains endpoints by min_diff', () => {
   // min_diff=4, numValues=6: valid pairs (1,5)(1,6)(2,6)(5,1)(6,1)(6,2)
   assert.equal(grid[0], valueMask(1, 2, 5, 6));
   assert.equal(grid[3], valueMask(1, 2, 5, 6));
+  assertTouched(acc, [0, 3]);
+
+  const acc2 = createAccumulator();
+  assert.equal(handler.enforceConsistency(grid, acc2), true);
+  assertTouched(acc2, []);
 });
 
 await runTest('mids exclude lockout range', () => {

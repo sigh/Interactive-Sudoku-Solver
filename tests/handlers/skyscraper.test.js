@@ -5,6 +5,7 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
   createAccumulator,
+  assertTouched,
   valueMask,
   valueMask0,
 } from '../helpers/grid_test_utils.js';
@@ -276,17 +277,10 @@ await runTest('Skyscraper short row should reject terminal height < numCells', (
   context.initializeHandler(handler);
 
   const grid = context.grid;
-  // For visibility=1, max must be first
-  // But max height must be >= 6 (numCells)
-  grid[0] = valueMask(5); // Height 5 < 6 = numCells - invalid!
-  grid[1] = valueMask(1);
-  grid[2] = valueMask(2);
-  grid[3] = valueMask(3);
-  grid[4] = valueMask(4);
-  grid[5] = valueMask(5); // Can't have two 5s but illustrates the constraint
-
-  // This specific setup may not fail for the reason we want,
-  // let's set up a cleaner test
+  // For visibility=1, the first cell must be the tallest skyscraper and at
+  // least numCells (6) high on a 6-cell row.
+  grid[0] = valueMask(5);
+  assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
 });
 
 await runTest('Skyscraper short row visibility=1 requires first cell >= numCells', () => {
@@ -303,6 +297,12 @@ await runTest('Skyscraper short row visibility=1 requires first cell >= numCells
   assert.equal(result, true);
   // First cell must have values 6-9 (>= numCells) for visibility=1
   assert.equal(grid[0], valueMask(6, 7, 8, 9), 'first cell should only have values >= numCells');
+  // Skyscraper mutates grid without calling pQueue.addForCell.
+  assertTouched(acc, []);
+
+  const acc2 = createAccumulator();
+  assert.equal(handler.enforceConsistency(grid, acc2), true);
+  assertTouched(acc2, []);
 });
 
 // =============================================================================

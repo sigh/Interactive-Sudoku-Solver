@@ -5,6 +5,7 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
   createAccumulator,
+  assertTouched,
   valueMask,
 } from '../helpers/grid_test_utils.js';
 
@@ -30,6 +31,8 @@ await runTest('AllDifferent should remove fixed value from other cells', () => {
   assert.equal(result, true);
   assert.equal(grid[1] & valueMask(5), 0, 'cell 1 should not contain 5');
   assert.equal(grid[2] & valueMask(5), 0, 'cell 2 should not contain 5');
+  // AllDifferent.enforceConsistency mutates grid directly without notifying pQueue.
+  assertTouched(acc, []);
 });
 
 await runTest('AllDifferent should fail when two cells forced to same value', () => {
@@ -91,6 +94,7 @@ await runTest('AllDifferent should not prune when no cell is fixed', () => {
   assert.equal(grid[0], before[0]);
   assert.equal(grid[1], before[1]);
   assert.equal(grid[2], before[2]);
+  assertTouched(acc, []);
 });
 
 await runTest('AllDifferent should fail init when cells have fewer distinct values than cells', () => {

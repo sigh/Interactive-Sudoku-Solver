@@ -41,6 +41,7 @@ await runTest('FullGridRequiredValues: forbids value in remaining lines when sat
   const context = new GridTestContext({ gridSize: [2, 3], numValues: 3 });
   const lines = makeLines3x2();
   const handler = new FullGridRequiredValues(context.cells(), lines);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
 
@@ -63,6 +64,7 @@ await runTest('FullGridRequiredValues: returns false when satisfied > required',
   const context = new GridTestContext({ gridSize: [2, 3], numValues: 3 });
   const lines = makeLines3x2();
   const handler = new FullGridRequiredValues(context.cells(), lines);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
 
@@ -79,6 +81,7 @@ await runTest('FullGridRequiredValues: returns false when satisfied + possible <
   const context = new GridTestContext({ gridSize: [2, 3], numValues: 3 });
   const lines = makeLines3x2();
   const handler = new FullGridRequiredValues(context.cells(), lines);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
 
@@ -100,6 +103,7 @@ await runTest('FullGridRequiredValues: forces value when satisfied + possible ==
   const context = new GridTestContext({ gridSize: [2, 3], numValues: 3 });
   const lines = makeLines3x2();
   const handler = new FullGridRequiredValues(context.cells(), lines);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   const v3 = valueMask(3);
@@ -133,6 +137,7 @@ await runTest('FullGridRequiredValues: prunes non-required values when required 
   const context = new GridTestContext({ gridSize: [3, 4], numValues: 4 });
   const lines = makeLines4x3();
   const handler = new FullGridRequiredValues(context.cells(), lines);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   const v1 = valueMask(1);
@@ -167,6 +172,7 @@ await runTest('FullGridRequiredValues: returns false when a line contains too ma
   const context = new GridTestContext({ gridSize: [3, 4], numValues: 4 });
   const lines = makeLines4x3();
   const handler = new FullGridRequiredValues(context.cells(), lines);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   const v1 = valueMask(1);
@@ -190,6 +196,7 @@ await runTest('FullGridRequiredValues: returns false if requiredPossibleValues c
   const context = new GridTestContext({ gridSize: [2, 3], numValues: 3 });
   const lines = makeLines3x2();
   const handler = new FullGridRequiredValues(context.cells(), lines);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   const v1 = valueMask(1);

@@ -50,6 +50,7 @@ await runTest('removes value from pair-exclusion cells when value appears in exa
   });
   const handler = new PerfectAllDifferentValueExclusion(
     regionCells, valueCellExclusions);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   grid[0] = valueMask(1, 2);
@@ -71,6 +72,7 @@ await runTest('no-op when value does not appear in any region cell', () => {
   });
   const handler = new PerfectAllDifferentValueExclusion(
     regionCells, valueCellExclusions);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   // Value 1 absent from all region cells.
@@ -94,6 +96,7 @@ await runTest('no-op when value appears in exactly one region cell', () => {
   });
   const handler = new PerfectAllDifferentValueExclusion(
     regionCells, valueCellExclusions);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   // Value 1 only in cell 0.
@@ -117,6 +120,7 @@ await runTest('no-op when value appears in three or more region cells', () => {
   });
   const handler = new PerfectAllDifferentValueExclusion(
     regionCells, valueCellExclusions);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   // Value 1 in three region cells.
@@ -140,6 +144,7 @@ await runTest('returns false when value removal empties an exclusion cell', () =
   });
   const handler = new PerfectAllDifferentValueExclusion(
     regionCells, valueCellExclusions);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   grid[0] = valueMask(1, 2);
@@ -164,6 +169,7 @@ await runTest('handles multiple values independently — each fires its own excl
   });
   const handler = new PerfectAllDifferentValueExclusion(
     regionCells, valueCellExclusions);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   grid[0] = valueMask(1, 3);
@@ -186,6 +192,7 @@ await runTest('reports touched cells in the accumulator', () => {
   });
   const handler = new PerfectAllDifferentValueExclusion(
     regionCells, valueCellExclusions);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   grid[0] = valueMask(1, 2);
@@ -209,6 +216,7 @@ await runTest('no grid changes when pair has no registered exclusions', () => {
   const valueCellExclusions = buildExclusions(9, 81, {});
   const handler = new PerfectAllDifferentValueExclusion(
     regionCells, valueCellExclusions);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   grid[0] = valueMask(1, 2);
@@ -234,6 +242,7 @@ await runTest('fires for non-consecutive region cells using correct pairIndex en
   });
   const handler = new PerfectAllDifferentValueExclusion(
     regionCells, valueCellExclusions);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   grid[5] = valueMask(3, 4);
@@ -256,6 +265,7 @@ await runTest('does not touch exclusion cell when it does not hold the value', (
   });
   const handler = new PerfectAllDifferentValueExclusion(
     regionCells, valueCellExclusions);
+  assert.equal(context.initializeHandler(handler), true);
 
   const grid = context.grid;
   grid[0] = valueMask(1, 2);

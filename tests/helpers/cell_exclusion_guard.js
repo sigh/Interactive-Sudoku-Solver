@@ -1,6 +1,9 @@
+const GUARD_INSTALLED = Symbol('listExclusionGuardInstalled');
+
 export const guardListExclusions = (getListExclusions) => {
+  if (getListExclusions[GUARD_INSTALLED]) return getListExclusions;
   const snapshotsByInstance = new WeakMap();
-  return function (cells) {
+  const guarded = function (cells) {
     let snapshots = snapshotsByInstance.get(this);
     if (!snapshots) {
       snapshots = new WeakMap();
@@ -21,4 +24,6 @@ export const guardListExclusions = (getListExclusions) => {
     }
     return getListExclusions.call(this, cells);
   };
+  guarded[GUARD_INSTALLED] = true;
+  return guarded;
 };

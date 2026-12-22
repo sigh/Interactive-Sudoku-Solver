@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
+  GridTestContext,
   createAccumulator,
   assertTouched,
   createCellExclusions,
-  createStateAllocator,
   valueMask,
 } from '../helpers/grid_test_utils.js';
 
@@ -22,19 +22,22 @@ const {
   ChaosFixedValueRegionExclusion,
 } = await import('../../js/solver/chaos_handler.js');
 
-const makeChaosGrid = (geometry) => {
-  const grid = new Uint16Array(
-    geometry.totalCells() + geometry.numGridCells * 2 + geometry.numGridCells / geometry.numValues);
-  grid.fill(LookupTables.get(geometry.numValues).allValues, 0, geometry.totalCells());
-  return grid;
-};
+const makeChaosGridContext = (geometry) => new GridTestContext({
+  geometry,
+  stateSlack: Math.max(
+    256,
+    geometry.numGridCells * 2 + Math.ceil(geometry.numGridCells / geometry.numValues) + 16),
+});
+
+const makeChaosGrid = (geometry) => makeChaosGridContext(geometry).grid;
 
 const makeChaosContext = (shapeSpec = '2x2', configureGrid = null) => {
   const geometry = CellGeometry.fromShapeSpec(shapeSpec);
   const constraint = new SudokuConstraint.ChaosConstruction();
   geometry.addVarCellsForConstraints([constraint]);
 
-  const grid = makeChaosGrid(geometry);
+  const gridContext = makeChaosGridContext(geometry);
+  const grid = gridContext.grid;
 
   const regionCells = geometry.varCellsForGroup('CC');
   const gridCells = Uint8Array.from({ length: geometry.numGridCells }, (_, i) => i);
@@ -47,12 +50,10 @@ const makeChaosContext = (shapeSpec = '2x2', configureGrid = null) => {
   });
 
   handler.selectPriorityAnchorCells(geometry, new Int32Array(geometry.totalCells()));
-  const stateAllocator = createStateAllocator(grid, geometry.totalCells());
-  const initialized = handler.initialize(
-    grid, cellExclusions, geometry, stateAllocator);
+  const initialized = gridContext.initializeHandler(handler, { cellExclusions });
   return {
-    geometry, grid, gridCells, regionCells, regionCellOffset, handler,
-    cellExclusions, stateAllocator, initialized,
+    geometry, gridContext, grid, gridCells, regionCells, regionCellOffset, handler,
+    cellExclusions, stateAllocator: gridContext.stateAllocator, initialized,
   };
 };
 
@@ -82,8 +83,9 @@ const makeShardArrow = (context, controlCell, regionRunArms) => {
   const handler = new ChaosArrow(
     controlCell, regionArms, context.regionCells[0], 0, context.geometry.numValues);
   handler.attachRegionShardState(context.handler.regionShardState());
-  assert.equal(handler.initialize(
-    context.grid, context.cellExclusions, context.geometry, context.stateAllocator), true);
+  assert.equal(context.gridContext.initializeHandler(handler, {
+    cellExclusions: context.cellExclusions,
+  }), true);
   return handler;
 };
 
@@ -95,8 +97,9 @@ const makeShardCount = (context, controlCell, runCells) => {
   const regionCells = runCells.map(cell => context.regionCells[cell]);
   const handler = new ChaosCount(controlCell, regionCells, context.regionCells[0], 0);
   handler.attachRegionShardState(context.handler.regionShardState());
-  assert.equal(handler.initialize(
-    context.grid, context.cellExclusions, context.geometry, context.stateAllocator), true);
+  assert.equal(context.gridContext.initializeHandler(handler, {
+    cellExclusions: context.cellExclusions,
+  }), true);
   return handler;
 };
 
@@ -107,9 +110,10 @@ const enforceShardCount = (countHandler, context) => {
 const makeChaosCount = (geometry, controlCell, regionCells, grid) => {
   const regionOffset = geometry.varCellsForGroup('CC')[0];
   const handler = new ChaosCount(controlCell, regionCells, regionOffset, 0);
+  const gridContext = makeChaosGridContext(geometry);
+  if (grid) gridContext._grid = grid;
   const cellExclusions = createCellExclusions({ allUnique: false, numCells: geometry.totalCells() });
-  const stateAllocator = createStateAllocator(grid, geometry.totalCells());
-  assert.equal(handler.initialize(grid, cellExclusions, geometry, stateAllocator), true);
+  assert.equal(gridContext.initializeHandler(handler, { cellExclusions }), true);
   return handler;
 };
 
@@ -220,16 +224,14 @@ await runTest('ChaosConstruction accepts non-square grids', () => {
   const constraint = new SudokuConstraint.ChaosConstruction();
   geometry.addVarCellsForConstraints([constraint]);
 
-  const grid = makeChaosGrid(geometry);
+  const gridContext = makeChaosGridContext(geometry);
   const regionCells = geometry.varCellsForGroup('CC');
   const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], geometry.numValues);
 
   assert.equal(
-    handler.initialize(
-      grid,
-      createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-      geometry,
-      createStateAllocator(grid, geometry.totalCells())),
+    gridContext.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+    }),
     true);
 });
 
@@ -240,16 +242,14 @@ await runTest('ChaosConstruction rejects region size larger than the number of v
   const constraint = new SudokuConstraint.ChaosConstruction();
   geometry.addVarCellsForConstraints([constraint]);
 
-  const grid = makeChaosGrid(geometry);
+  const gridContext = makeChaosGridContext(geometry);
   const regionCells = geometry.varCellsForGroup('CC');
   const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], 9);
 
   assert.throws(
-    () => handler.initialize(
-      grid,
-      createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-      geometry,
-      createStateAllocator(grid, geometry.totalCells())),
+    () => gridContext.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+    }),
     /region size cannot exceed the number of values/);
 });
 
@@ -259,16 +259,14 @@ await runTest('ChaosConstruction rejects region size that does not divide grid c
   const constraint = new SudokuConstraint.ChaosConstruction();
   geometry.addVarCellsForConstraints([constraint]);
 
-  const grid = makeChaosGrid(geometry);
+  const gridContext = makeChaosGridContext(geometry);
   const regionCells = geometry.varCellsForGroup('CC');
   const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], 3);
 
   assert.throws(
-    () => handler.initialize(
-      grid,
-      createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-      geometry,
-      createStateAllocator(grid, geometry.totalCells())),
+    () => gridContext.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+    }),
     /divisible by region size/);
 });
 
@@ -277,16 +275,14 @@ await runTest('ChaosConstruction rejects region size smaller than 2', () => {
   const constraint = new SudokuConstraint.ChaosConstruction();
   geometry.addVarCellsForConstraints([constraint]);
 
-  const grid = makeChaosGrid(geometry);
+  const gridContext = makeChaosGridContext(geometry);
   const regionCells = geometry.varCellsForGroup('CC');
   const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], 1);
 
   assert.throws(
-    () => handler.initialize(
-      grid,
-      createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-      geometry,
-      createStateAllocator(grid, geometry.totalCells())),
+    () => gridContext.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+    }),
     /region size of at least 2/);
 });
 
@@ -296,16 +292,14 @@ await runTest('ChaosConstruction rejects more regions than available values', ()
   const constraint = new SudokuConstraint.ChaosConstruction();
   geometry.addVarCellsForConstraints([constraint]);
 
-  const grid = makeChaosGrid(geometry);
+  const gridContext = makeChaosGridContext(geometry);
   const regionCells = geometry.varCellsForGroup('CC');
   const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], 4);
 
   assert.throws(
-    () => handler.initialize(
-      grid,
-      createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-      geometry,
-      createStateAllocator(grid, geometry.totalCells())),
+    () => gridContext.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+    }),
     /region count cannot exceed the number of values/);
 });
 
@@ -346,15 +340,14 @@ await runTest('ChaosCount prunes control candidates to feasible match counts', (
 });
 
 const makeEnclosedCount = (geometry, runCells) => {
-  const grid = makeChaosGrid(geometry);
+  const gridContext = makeChaosGridContext(geometry);
+  const grid = gridContext.grid;
   const regionCells = geometry.varCellsForGroup('CC');
   const counted = runCells.map(p => regionCells[p]);
   const handler = new ChaosCount(0, counted, regionCells[0], 0);
-  const ok = handler.initialize(
-    grid,
-    createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-    geometry,
-    createStateAllocator(grid, geometry.totalCells()));
+  const ok = gridContext.initializeHandler(handler, {
+    cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+  });
   return { handler, grid, ok };
 };
 
@@ -638,15 +631,14 @@ await runTest('ChaosConstruction default anchor is applied without priority sele
   const constraint = new SudokuConstraint.ChaosConstruction();
   geometry.addVarCellsForConstraints([constraint]);
 
-  const grid = makeChaosGrid(geometry);
+  const gridContext = makeChaosGridContext(geometry);
+  const grid = gridContext.grid;
   const regionCells = geometry.varCellsForGroup('CC');
   const handler = new ChaosConstruction(geometry.numGridCells, regionCells[0], geometry.numValues);
 
-  const initialized = handler.initialize(
-    grid,
-    createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-    geometry,
-    createStateAllocator(grid, geometry.totalCells()));
+  const initialized = gridContext.initializeHandler(handler, {
+    cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+  });
   assert.equal(initialized, true);
   assert.equal(grid[regionCells[0]], valueMask(1));
   assert.equal(grid[regionCells[7]], valueMask(1, 2, 3, 4));
@@ -1244,7 +1236,7 @@ await runTest('ChaosArrow caps disjoint-arm control values at regionSize', () =>
   // 9x9 four-way cross with offset=1 (exclude start cell): value 9 means run
   // length 10, which exceeds regionSize=9 and must be pruned at initialize.
   const context = makeChaosContext('9x9');
-  const { geometry, grid, regionCells } = context;
+  const { geometry, gridContext, grid, regionCells } = context;
   const arrow = new SudokuConstraint.ChaosArrow('R5C5', 1);
   const chaosArms = arrow.expandedArms(geometry)
     .map(arm => arm.map(id => geometry.parseCellId(id).cellIndex));
@@ -1252,11 +1244,9 @@ await runTest('ChaosArrow caps disjoint-arm control values at regionSize', () =>
   handler.attachRegionShardState(context.handler.regionShardState());
 
   assert.equal(
-    handler.initialize(
-      grid,
-      createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
-      geometry,
-      createStateAllocator(grid, geometry.totalCells())),
+    gridContext.initializeHandler(handler, {
+      cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+    }),
     true);
   assert.equal(grid[40] & valueMask(9), 0);
   assert.equal(grid[40], valueMask(1, 2, 3, 4, 5, 6, 7, 8));
@@ -1264,22 +1254,27 @@ await runTest('ChaosArrow caps disjoint-arm control values at regionSize', () =>
 
 await runTest('ChaosCount with >= 32 counted cells does not overflow 32-bit shift', () => {
   const context = makeChaosContext('9x9');
-  const { geometry, grid, regionCells } = context;
+  const { geometry, gridContext, grid, regionCells } = context;
   // 32 counted cells: maxCount = 32 must not wrap (1 << 32) to 1.
   const runCells32 = Array.from({ length: 32 }, (_, i) => i);
   const handler32 = new ChaosCount(0, runCells32.map(i => regionCells[i]), regionCells[0], 0);
-  assert.equal(handler32.initialize(grid, null, geometry, null), true);
+  assert.equal(gridContext.initializeHandler(handler32, {
+    cellExclusions: context.cellExclusions,
+  }), true);
   assert.equal(handler32.enforceConsistency(grid, createAccumulator()), true);
 
   // 33 counted cells with control fixed to 1: maxCount = 33 must not wrap
   // ~(1 << 32) to clear bit 0 (count 1) when computing excludeCountMask.
-  const grid33 = makeChaosGrid(geometry);
+  const gridContext33 = makeChaosGridContext(geometry);
+  const grid33 = gridContext33.grid;
   const runCells33 = [80, ...Array.from({ length: 32 }, (_, i) => i)];
   const handler33 = new ChaosCount(80, runCells33.map(i => regionCells[i]), regionCells[0], 0);
   grid33[80] = valueMask(1);
   grid33[regionCells[80]] = valueMask(1);
   for (let i = 0; i < 32; i++) grid33[regionCells[i]] = valueMask(1, 2);
-  assert.equal(handler33.initialize(grid33, null, geometry, null), true);
+  assert.equal(gridContext33.initializeHandler(handler33, {
+    cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
+  }), true);
   assert.equal(handler33.enforceConsistency(grid33, createAccumulator()), true);
   assert.equal(grid33[regionCells[0]], valueMask(2));
 });

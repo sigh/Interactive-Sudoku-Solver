@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import { main as solveMain } from '../../tools/debug/solve.js';
 import { main as verifyMain } from '../../tools/debug/verify_solution.js';
@@ -28,6 +29,8 @@ import {
 import { runAsCli } from '../../tools/lib/cli_entry.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+
+ensureGlobalEnvironment();
 
 const PUZZLE = 'Chaos Construction: 6x6'; // tiny chaos puzzle: ~30 guesses, has var cells
 

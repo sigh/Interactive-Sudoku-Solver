@@ -546,9 +546,6 @@ await runTest('count-only groups resolve columns to the grid', () => {
   assert.equal(columns.get('VB'), 2);
 });
 
-
-logSuiteComplete('CellGeometry');
-
 // ============================================================================
 // CellGraph
 // ============================================================================
@@ -765,8 +762,6 @@ await runTest('CellGraph.cellsAreConnected works for grid cells', () => {
   // Two separate cells are disconnected.
   assert.ok(!graph.cellsAreConnected(new Set([at(0, 0), at(4, 4)])));
 });
-
-logSuiteComplete('CellGraph');
 
 // ============================================================================
 // geometry.cellGraph() (var cell adjacency + caching)
@@ -1002,4 +997,4 @@ await runTest('cellGraph: invalidates on removal too', () => {
   assert.equal(edges[CellGraph.RIGHT], geometry.cellIndex(1, 2));
 });
 
-logSuiteComplete('geometry.cellGraph()');
+logSuiteComplete('CellGeometry');

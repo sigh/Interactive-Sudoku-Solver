@@ -5,6 +5,7 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
   createAccumulator,
+  assertTouched,
   valueMask,
 } from '../helpers/grid_test_utils.js';
 
@@ -48,6 +49,7 @@ await runTest('HouseRequiredRellik removes a value forced by an overlapping hous
   assert.equal(handler.enforceConsistency(grid, acc), true);
   // 1 is forced present; 1+5 = 6 is forbidden, so 5 must be removed from cell 2.
   assert.equal(grid[2], valueMask(9), 'value 5 should be removed from cell 2');
+  assertTouched(acc, [0, 1, 2]);
 });
 
 await runTest('HouseRequiredRellik fails when a required value cannot be placed', () => {
@@ -96,6 +98,7 @@ await runTest('HouseRequiredRellik fast-bails when nothing is required', () => {
   assert.equal(handler.enforceConsistency(grid, acc), true);
   CAGE.forEach((c, i) => assert.equal(grid[c], before[i],
     `cage cell ${c} should be unchanged on fast bail`));
+  assertTouched(acc, []);
 });
 
 logSuiteComplete('house_required_rellik.test.js');

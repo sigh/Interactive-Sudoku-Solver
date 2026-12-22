@@ -1367,8 +1367,6 @@ await runTest('nthStep restores enableStepLogs, clones branchCells, and includes
   assert.ok(step0);
 });
 
-logSuiteComplete('SudokuSolver Engine');
-
 // ============================================================================
 // HandlerSet
 // ============================================================================
@@ -1555,4 +1553,4 @@ await runTest('HandlerSet.replace keeps _seen in sync with live DEDUPES handlers
   assert.equal(hs.getHandler(0).constructor.name, 'True');
 });
 
-logSuiteComplete('HandlerSet');
+logSuiteComplete('SudokuSolver Engine');

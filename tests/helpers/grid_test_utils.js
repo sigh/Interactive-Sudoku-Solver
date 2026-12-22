@@ -21,16 +21,61 @@ const DEFAULT_NUM_CELLS = 81;
  * Guidance for AIs
  *
  * - Prefer `new GridTestContext({ gridSize, numValues })` so tests always use a real `CellGeometry`.
+ * - `context.grid` is a `Uint16Array(totalCells + stateSlack)` matching the real engine layout.
  * - Model “line length” scenarios with rectangles:
  *   - short line: `gridSize: [1, N]`, `numValues: M` where `N < M`
  *   - long line:  `gridSize: [1, N]`, `numValues: M` where `N > M`
  * - Prefer `context.initializeHandler(handler)` to avoid boilerplate; pass `{ cellExclusions, state }` only when the test is about them.
  * - `context.grid` is cached per context; use a fresh context when you need an independent grid.
  * - Build candidate masks with `valueMask(...values)` (values are 1-indexed), or via `applyCandidates`.
- * - If something needs a cell count (e.g. `createCellExclusions`), use `context.geometry.numGridCells`.
- * - Consider when the API might evolve; for example if a resetGrid method would be useful on the context.
- * - Update this guidance as needed when you notice common patterns.
+ * - If something needs a cell count (e.g. `createCellExclusions`), use `context.geometry.totalCells()`.
+ * - Stage 1 WASM parity tests can install a hook via `setHandlerTestHook({ onInitialize, onEnforce })`.
  */
+
+const ENFORCE_HOOK_INSTALLED = Symbol('handlerEnforceHookInstalled');
+let _handlerTestHook = null;
+
+export const setHandlerTestHook = (hook) => {
+  _handlerTestHook = hook ?? null;
+};
+
+export const getHandlerTestHook = () => _handlerTestHook;
+
+const wrapEnforceWithHook = (handler, geometry, cellExclusions, stateAllocator) => {
+  const original = handler.enforceConsistency;
+  if (original[ENFORCE_HOOK_INSTALLED]) return;
+  const wrapped = function (grid, acc) {
+    const hook = _handlerTestHook;
+    if (!hook?.onEnforce) return original.call(this, grid, acc);
+
+    const gridBefore = grid.slice();
+    const touched = new Set();
+    const proxy = {
+      addForCell(cell) {
+        touched.add(cell);
+        acc?.addForCell?.(cell);
+      },
+      addForFixedCell(cell) {
+        touched.add(cell);
+        acc?.addForFixedCell?.(cell);
+      },
+    };
+    const result = original.call(this, grid, proxy);
+    hook.onEnforce({
+      handler: this,
+      geometry,
+      cellExclusions,
+      gridBefore,
+      gridAfter: grid,
+      result,
+      touched,
+      stateEnd: stateAllocator?.nextOffset?.() ?? grid.length,
+    });
+    return result;
+  };
+  wrapped[ENFORCE_HOOK_INSTALLED] = true;
+  handler.enforceConsistency = wrapped;
+};
 
 const normalizeGridSize = (gridSize) => {
   if (typeof gridSize === 'number') return [gridSize, gridSize];
@@ -50,6 +95,7 @@ export class GridTestContext {
     gridSize = DEFAULT_NUM_VALUES,
     numValues = null,
     geometry,
+    stateSlack = 256,
   } = {}) {
     this.geometry = (() => {
       if (geometry) return (numValues === null || numValues === undefined) ? geometry : CellGeometry.fromGridSize(geometry.numRows, geometry.numCols, numValues);
@@ -64,8 +110,9 @@ export class GridTestContext {
     })();
 
     this.lookupTables = LookupTables.get(this.geometry.numValues);
-
+    this._stateSlack = stateSlack;
     this._grid = null;
+    this._stateAllocator = null;
   }
 
   get grid() {
@@ -73,16 +120,57 @@ export class GridTestContext {
     return this._grid;
   }
 
-  initializeHandler(handler, { cellExclusions, state } = {}) {
+  get stateAllocator() {
+    return this._ensureStateAllocator();
+  }
+
+  _ensureStateAllocator() {
+    if (!this._stateAllocator) {
+      this._stateAllocator = createStateAllocator(this.grid, this.geometry.totalCells());
+    }
+    return this._stateAllocator;
+  }
+
+  initializeHandler(handler, { cellExclusions, state, postInitialize = true } = {}) {
     const grid = this.grid;
-    const resolvedCellExclusions = cellExclusions ?? createCellExclusions({ numCells: this.geometry.numGridCells });
-    const resolvedState = state ?? createStateAllocator(grid);
-    return handler.initialize(grid, resolvedCellExclusions, this.geometry, resolvedState);
+    const numSearchCells = this.geometry.totalCells();
+    const resolvedCellExclusions = cellExclusions
+      ?? createCellExclusions({ numCells: numSearchCells });
+    const resolvedState = state ?? this._ensureStateAllocator();
+    const hook = _handlerTestHook;
+    const gridBeforeInit = hook ? grid.slice(0, numSearchCells) : null;
+
+    const result = handler.initialize(
+      grid, resolvedCellExclusions, this.geometry, resolvedState);
+    if (result && postInitialize) {
+      handler.postInitialize(grid, new ScratchPool());
+    }
+    if (hook) {
+      hook.onInitialize?.({
+        handler,
+        geometry: this.geometry,
+        cellExclusions: resolvedCellExclusions,
+        gridBeforeInit,
+        gridAfterInit: grid,
+        stateEnd: resolvedState.nextOffset?.() ?? grid.length,
+        allocations: resolvedState.allocations ?? [],
+        result,
+      });
+      wrapEnforceWithHook(handler, this.geometry, resolvedCellExclusions, resolvedState);
+    }
+    return result;
+  }
+
+  enforce(handler, acc = createAccumulator(), grid = this.grid) {
+    return { result: handler.enforceConsistency(grid, acc), acc, grid };
   }
 
   createGrid({ fill = this.lookupTables.allValues } = {}) {
-    const grid = new Array(this.geometry.numGridCells).fill(fill);
+    const numSearchCells = this.geometry.totalCells();
+    const grid = new Uint16Array(numSearchCells + this._stateSlack);
+    grid.fill(fill, 0, numSearchCells);
     this._grid = grid;
+    this._stateAllocator = null;
     return grid;
   }
 
@@ -134,11 +222,14 @@ export const createAccumulator = () => {
 };
 
 export const createStateAllocator = (grid, startOffset = grid.length) => {
+  const allocations = [];
   let nextOffset = startOffset;
   let bitWordOffset = 0;
   let bitCursor = 16;
   const allocator = {
-    allocate(state) {
+    allocations,
+    nextOffset: () => nextOffset,
+    allocate(state, persistUnderOr = false) {
       const offset = nextOffset;
       if (grid.set) {
         if (offset + state.length > grid.length) {
@@ -149,6 +240,7 @@ export const createStateAllocator = (grid, startOffset = grid.length) => {
         for (let i = 0; i < state.length; i++) grid[offset + i] = state[i];
       }
       nextOffset += state.length;
+      allocations.push([offset, nextOffset, persistUnderOr]);
       return offset;
     },
     allocateBit() {
@@ -248,50 +340,27 @@ const makeOrDecoy = (mode) => {
 // allocate()/allocateBit() call claimed, in order, as [start, end, persistUnderOr].
 export const initTypedHandler = (
   context, handler, { cellExclusions, stateSlack = 256 } = {}) => {
-  const geometry = context.geometry;
-  const numSearchCells = geometry.totalCells();
-  const allValues = LookupTables.get(geometry.numValues).allValues;
-
-  const grid = new Uint16Array(numSearchCells + stateSlack);
-  const src = context.grid;
-  for (let i = 0; i < geometry.numGridCells; i++) {
-    grid[i] = src[i] ?? allValues;
+  const numSearchCells = context.geometry.totalCells();
+  if (!context._grid || stateSlack > context._stateSlack || context._grid.length < numSearchCells + stateSlack) {
+    const prev = context._grid;
+    context._stateSlack = Math.max(context._stateSlack, stateSlack);
+    const grid = context.createGrid();
+    if (prev) {
+      const copyLen = Math.min(prev.length, numSearchCells);
+      for (let i = 0; i < copyLen; i++) grid[i] = prev[i];
+    }
   }
-  for (let i = geometry.numGridCells; i < numSearchCells; i++) {
-    grid[i] = allValues;
-  }
-
-  const allocations = [];
-  let next = numSearchCells;
-  let bitWordOffset = 0;
-  let bitCursor = 16;
-  const stateAllocator = {
-    allocate(state, persistUnderOr = false) {
-      const offset = next;
-      if (offset + state.length > grid.length) {
-        throw new Error('Or-wrap grid too small; raise stateSlack');
-      }
-      grid.set(state, offset);
-      next += state.length;
-      allocations.push([offset, next, persistUnderOr]);
-      return offset;
-    },
-    allocateBit() {
-      if (bitCursor === 16) {
-        bitWordOffset = this.allocate(new Uint16Array(1));
-        bitCursor = 0;
-      }
-      return { offset: bitWordOffset, mask: 1 << bitCursor++ };
-    },
+  const result = context.initializeHandler(handler, {
+    cellExclusions,
+    postInitialize: true,
+  });
+  return {
+    result,
+    grid: context.grid,
+    allocations: [...context.stateAllocator.allocations],
+    numSearchCells,
+    stateEnd: context.stateAllocator.nextOffset(),
   };
-
-  const resolvedExclusions = cellExclusions
-    ?? createCellExclusions({ numCells: geometry.numGridCells });
-  const result = handler.initialize(
-    grid, resolvedExclusions, geometry, stateAllocator);
-  if (result) handler.postInitialize(grid, new ScratchPool());
-  context._grid = grid;
-  return { result, grid, allocations, numSearchCells, stateEnd: next };
 };
 
 // Wrap a bare handler in `Or(handler, decoy)` and initialize it. `wrappedSlots`

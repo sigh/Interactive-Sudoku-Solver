@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { GridTestContext, createAccumulator, valueMask } from '../helpers/grid_test_utils.js';
+import { GridTestContext, createAccumulator, assertTouched, valueMask } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
@@ -19,6 +19,12 @@ await runTest('entropy basic squish - all triads covered', () => {
 
   const acc = createAccumulator();
   assert.equal(handler.enforceConsistency(grid, acc), true);
+  // LocalEntropy mutates grid without calling pQueue.addForCell.
+  assertTouched(acc, []);
+
+  const acc2 = createAccumulator();
+  assert.equal(handler.enforceConsistency(grid, acc2), true);
+  assertTouched(acc2, []);
 });
 
 await runTest('entropy hidden single', () => {

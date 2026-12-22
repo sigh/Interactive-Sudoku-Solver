@@ -125,15 +125,15 @@ await runTest('ValueDependentExclusion should iterate map length, not geometry.n
 // cells; a Uint8 map would truncate the index and touch the wrong low cell.
 await runTest('ValueDependentExclusion excludes a mapped cell at index > 255', () => {
   const numCells = 301;
+  const context = new GridTestContext({ gridSize: [2, 2], numValues: 4 });
+  context.geometry._varCellRegistry.addGroups([{ prefix: 'VT', count: numCells - context.geometry.numGridCells }]);
   // value 2 maps to the high-index cell 300.
   const handler = new ValueDependentUniqueValueExclusion(0, [[], [300], [], []]);
 
   const cellExclusions = createCellExclusions({ allUnique: false, numCells });
-  // initialize only uses cellExclusions (to strip redundant exclusions); the
-  // grid/geometry/state args are unused.
-  assert.equal(handler.initialize(null, cellExclusions, null, null), true);
+  assert.equal(context.initializeHandler(handler, { cellExclusions }), true);
 
-  const grid = new Array(numCells).fill(valueMask(1, 2, 3, 4));
+  const grid = context.grid;
   grid[0] = valueMask(2);          // fixed to value 2
   grid[300] = valueMask(2, 3);     // high cell that must lose value 2
 

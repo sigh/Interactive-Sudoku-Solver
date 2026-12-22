@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { RandomIntGenerator, shuffleArray } from '../js/util.js';
 import { ensureGlobalEnvironment } from './helpers/test_env.js';
-import { guardListExclusions } from './helpers/cell_exclusion_guard.js';
 import {
   TestSuiteFailure,
   formatError,
@@ -81,10 +80,12 @@ const parseArgs = (argv) => {
   return options;
 };
 
+const preloadGuardsUrl = pathToFileURL(join(testsDirPath, 'helpers/preload_guards.js')).href;
+
 const runFileIsolated = (testFile, childFlags) => new Promise((resolve) => {
   const child = spawn(
     process.execPath,
-    [join(testsDirPath, testFile), ...childFlags],
+    ['--import', preloadGuardsUrl, join(testsDirPath, testFile), ...childFlags],
     { stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
@@ -223,9 +224,7 @@ const failures = [];
 let filesRun = 0;
 
 ensureGlobalEnvironment();
-const { CellExclusions } = await import('../js/solver/engine.js');
-CellExclusions.prototype.getListExclusions = guardListExclusions(
-  CellExclusions.prototype.getListExclusions);
+await import('./helpers/preload_guards.js');
 
 for (const testFile of orderedTests) {
   filesRun++;

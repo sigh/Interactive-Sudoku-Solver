@@ -57,14 +57,16 @@ await runTest('DoppelgangerZero constructor accepts 3 state cells', () => {
 // places the state cells at indices > 255 (which a Uint8 cell store would
 // truncate, causing the handler to read/write the wrong low-index cells).
 await runTest('v=1: excludes fixed value among var cells at indices > 255', () => {
+  const numCells = 303;
   const geometry = makeShape();
+  geometry._varCellRegistry.addGroups([{ prefix: 'VT', count: numCells - geometry.numGridCells }]);
+  const context = new GridTestContext({ geometry });
   const gridCell = 0;
   const stateCells = [300, 301, 302];
   const handler = new DoppelgangerZero(gridCell, stateCells);
-  assert.equal(handler.initialize(null, null, geometry), true);
+  assert.equal(context.initializeHandler(handler), true);
 
-  const allValues = new GridTestContext({ geometry }).lookupTables.allValues;
-  const grid = new Array(303).fill(allValues);
+  const grid = context.grid;
   grid[gridCell] = ZERO;                       // v === 1 branch
   grid[stateCells[0]] = valueMask0(3);         // fixed to 3
   grid[stateCells[1]] = valueMask0(2, 3, 4);   // contains 3
