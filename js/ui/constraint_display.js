@@ -47,10 +47,6 @@ class BaseConstraintDisplayItem extends DisplayItem {
     }
   }
 
-  clear() {
-    clearDOMNode(this._svg);
-  }
-
   // drawItem should return an item that can be passed to removeItem to remove
   // the item from the display.
   // The returned item should be an svg element.
@@ -119,19 +115,12 @@ class BaseConstraintDisplayItem extends DisplayItem {
     return diamond;
   }
 
-  _makeConstraintLineMarker(marker, points, index) {
-    const point = points[index];
+  _makeConstraintLineMarker(marker, point) {
     switch (marker) {
       case LineOptions.EMPTY_CIRCLE_MARKER:
         {
           const circle = this._makeCircleAtPoint(point);
           circle.setAttribute('fill', 'transparent');
-          if (index > 0) {
-            this._removeCircleFromPath(point, points[index - 1]);
-          }
-          if (index < points.length - 1) {
-            this._removeCircleFromPath(point, points[index + 1]);
-          }
           return circle;
         }
       case LineOptions.FULL_CIRCLE_MARKER:
@@ -192,18 +181,16 @@ class BaseConstraintDisplayItem extends DisplayItem {
 
     // Add the markers.
     if (startMarker) {
-      const marker = this._makeConstraintLineMarker(startMarker, points, 0);
+      const marker = this._makeConstraintLineMarker(startMarker, points[0]);
       if (options.startMarkerDashed) marker.setAttribute('stroke-dasharray', '3 6');
       g.append(marker);
     }
     if (endMarker) {
-      g.append(this._makeConstraintLineMarker(
-        endMarker, points, len - 1));
+      g.append(this._makeConstraintLineMarker(endMarker, points[len - 1]));
     }
     if (nodeMarker) {
       for (let i = 1; i < len - 1; i++) {
-        g.append(this._makeConstraintLineMarker(
-          nodeMarker, points, i));
+        g.append(this._makeConstraintLineMarker(nodeMarker, points[i]));
       }
     }
     if (options.midMarker) {
@@ -216,8 +203,19 @@ class BaseConstraintDisplayItem extends DisplayItem {
       g.append(circle);
     }
 
+    // Trim endpoints back to empty end circles before drawing the path.
+    const pathPoints = points.map(p => p.slice());
+    if (len > 1) {
+      if (startMarker === LineOptions.EMPTY_CIRCLE_MARKER) {
+        this._removeCircleFromPath(pathPoints[0], points[1]);
+      }
+      if (endMarker === LineOptions.EMPTY_CIRCLE_MARKER) {
+        this._removeCircleFromPath(pathPoints[len - 1], points[len - 2]);
+      }
+    }
+
     // Make and style the path.
-    const path = this._makePath(points);
+    const path = this._makePath(pathPoints);
     if (options.arrow) {
       path.setAttribute('marker-end', `url(#${options.arrowheadId ?? 'arrowhead'})`);
     }
@@ -289,7 +287,7 @@ class Jigsaw extends BaseConstraintDisplayItem {
         path.setAttribute('opacity', 0.1);
         g.appendChild(path);
       }
-      this._colorPicker.addItem(g, color, ...cellSet);
+      this._colorPicker.addItem(g, color);
     }
 
     this._regionGroup.appendChild(g);
@@ -302,9 +300,7 @@ class Jigsaw extends BaseConstraintDisplayItem {
   _updateMissingRegion() {
     // Clear missing region.
     const svg = this._missingRegion;
-    while (svg.lastChild) {
-      svg.removeChild(svg.lastChild);
-    }
+    clearDOMNode(svg);
 
     // Don't shade in anything if there are no jigsaw pieces.
     if (this._regionElems.size === 0) return;
@@ -350,7 +346,7 @@ class Indexing extends BaseConstraintDisplayItem {
   _nextPatternId = 0;
 
   _makePattern(g, indexType) {
-    const patternId = this._nextPatternId++;
+    const patternId = 'indexing-' + this._nextPatternId++;
     g.appendChild(this._makeSquarePattern(
       patternId,
       indexType === SudokuConstraint.Indexing.ROW_INDEXING ?
@@ -635,8 +631,8 @@ class PillArrow extends GenericLine {
     const pillPoints = points.slice(0, pillSize);
 
     // Make the mask for the inside of the pill.
-    const maskId = 'pill-mask-' + this._nextMaskId++;
-    {
+    const maskId = !isIcon ? 'pill-mask-' + this._nextMaskId++ : null;
+    if (maskId) {
       const mask = createSvgElement('mask');
       mask.setAttribute('id', maskId);
       mask.setAttribute('maskUnits', 'userSpaceOnUse');
@@ -659,7 +655,7 @@ class PillArrow extends GenericLine {
     {
       const pill = this._makePath(pillPoints);
       pill.setAttribute('stroke-width', pillWidth);
-      if (!isIcon) {
+      if (maskId) {
         pill.setAttribute('mask', `url(#${maskId})`);
       }
       g.append(pill);
@@ -669,7 +665,7 @@ class PillArrow extends GenericLine {
     {
       const arrow = this._makePath(points.slice(pillSize - 1));
       arrow.setAttribute('marker-end', 'url(#arrowhead)');
-      if (!isIcon) {
+      if (maskId) {
         arrow.setAttribute('mask', `url(#${maskId})`);
       }
       g.append(arrow);
@@ -762,9 +758,8 @@ class ShadedRegion extends BaseConstraintDisplayItem {
   }
 
   removeItem(item) {
-    if (this._cellColors.removeItem(item)) {
-      item.parentNode?.removeChild(item);
-    }
+    this._cellColors.removeItem(item);
+    super.removeItem(item);
   }
 
   drawItem(constraint, options) {
@@ -793,11 +788,13 @@ class ShadedRegion extends BaseConstraintDisplayItem {
   }
 
   _makeRegion(cells, label, pattern, colorOverride) {
-    let x, y;
-
     const region = createSvgElement('g');
 
-    const cellIndexes = cells.map(c => this._geometry.parseCellId(c).cellIndex);
+    const cellIndexes = cells
+      .map(c => this._geometry.parseCellId(c).cellIndex)
+      .filter(c => this.cellCenter(c));
+    if (!cellIndexes.length) return region;
+
     const color = colorOverride || this._chooseCellColor(cellIndexes);
 
     let patternId = null;
@@ -823,10 +820,9 @@ class ShadedRegion extends BaseConstraintDisplayItem {
     }
 
     // Draw the sum in the top-left most cell, i.e. the smallest index.
-    const topLeftCell = cellIndexes.reduce((a, b) => a < b ? a : b);
-    [x, y] = this.cellIndexTopLeftCorner(topLeftCell);
-
     if (label !== undefined) {
+      const topLeftCell = cellIndexes.reduce((a, b) => a < b ? a : b);
+      const [x, y] = this.cellIndexTopLeftCorner(topLeftCell);
       const text = this.makeTextNode(label, x, y, 'shaded-region-label');
       region.append(text);
       text.setAttribute('filter', 'url(#text-bg-filter)');
@@ -897,7 +893,7 @@ class CountingCircles extends BaseConstraintDisplayItem {
     }
 
     if (!colorOverride) {
-      this._circleColors.addItem(region, color, ...cells);
+      this._circleColors.addItem(region, color);
     }
 
     return region;
@@ -946,7 +942,6 @@ class Quad extends BaseConstraintDisplayItem {
 
 class Diagonal extends BaseConstraintDisplayItem {
   static IS_LAYOUT = true;
-  DIRECTIONS = [1, -1];
 
   constructor(svg, cellPositioner) {
     super(svg, cellPositioner);
@@ -969,10 +964,6 @@ class Diagonal extends BaseConstraintDisplayItem {
     this.getSvg().appendChild(line);
 
     return line;
-  }
-
-  clear() {
-    super.clear();
   }
 }
 
@@ -1006,7 +997,7 @@ class Windoku extends BaseConstraintDisplayItem {
   }
 
   drawItem(constraint, _) {
-    this.getSvg().setAttribute('display', null);
+    this.getSvg().removeAttribute('display');
     return this.getSvg();
   }
 
@@ -1079,7 +1070,7 @@ class DefaultRegions extends BaseConstraintDisplayItem {
       ]));
     }
 
-    svg.setAttribute('display', null);
+    svg.removeAttribute('display');
   }
 
   drawItem(constraint, _) {
@@ -1107,7 +1098,6 @@ class BorderedRegion extends BaseConstraintDisplayItem {
 
   constructor(svg, cellPositioner) {
     super(svg, cellPositioner);
-    this._items = [];
     this._colorPicker = new ColorPicker();
     this._unusedPatternId = 0;
   }
@@ -1195,7 +1185,7 @@ class BorderedRegion extends BaseConstraintDisplayItem {
     g.setAttribute('stroke-linejoin', 'round');
 
     if (!colorOverride) {
-      this._colorPicker.addItem(g, color, groups.flat());
+      this._colorPicker.addItem(g, color);
     }
 
     return g;
@@ -1207,23 +1197,28 @@ class OutsideClue extends BaseConstraintDisplayItem {
     super(svg, cellPositioner);
     inputManager.addSelectionPreserver(svg);
 
-    let selectedArrow = null;
-    inputManager.onSelection((cells) => {
-      if (selectedArrow) selectedArrow.classList.remove('selected-arrow');
-      selectedArrow = null;
-      inputManager.updateOutsideArrowSelection(null);
-    });
+    this._inputManager = inputManager;
+    this._selectedArrow = null;
+    inputManager.onSelection(() => this._clearSelectedArrow());
 
     this._handleClick = (arrowId, cells) => {
       inputManager.setSelection(cells);
       inputManager.updateOutsideArrowSelection(arrowId);
 
       const arrow = this._outsideArrowMap.get(arrowId);
-      selectedArrow = arrow.svg;
-      selectedArrow.classList.add('selected-arrow');
+      this._selectedArrow = arrow.svg;
+      this._selectedArrow.classList.add('selected-arrow');
     };
 
     this._outsideArrowMap = new Map();
+  }
+
+  _clearSelectedArrow() {
+    if (this._selectedArrow) {
+      this._selectedArrow.classList.remove('selected-arrow');
+      this._selectedArrow = null;
+    }
+    this._inputManager.updateOutsideArrowSelection(null);
   }
 
   clear() {
@@ -1236,6 +1231,7 @@ class OutsideClue extends BaseConstraintDisplayItem {
 
   reshape(geometry) {
     super.reshape(geometry);
+    if (this._selectedArrow) this._clearSelectedArrow();
     super.clear();
     this._outsideArrowMap.clear();
 
@@ -1279,7 +1275,7 @@ class OutsideClue extends BaseConstraintDisplayItem {
   }
 
   _getArrowTextElement(arrowId) {
-    return this._outsideArrowMap.get(arrowId)?.svg.lastChild;
+    return this._outsideArrowMap.get(arrowId)?.text;
   }
 
   _updateValueLayout(textNode) {
@@ -1330,15 +1326,13 @@ class OutsideClue extends BaseConstraintDisplayItem {
     const cell0 = parsedCells[0];
     const cell1 = parsedCells[1];
 
-    const arrowSvg = this._makeArrow(
+    const { arrowSvg, text } = this._makeArrow(
       cell0.row, cell0.col,
       cell1.row - cell0.row,
       cell1.col - cell0.col);
     this.getSvg().appendChild(arrowSvg);
 
-    this._outsideArrowMap.set(
-      arrowId,
-      { svg: arrowSvg, cells: parsedCells.map(p => p.cellIndex) });
+    this._outsideArrowMap.set(arrowId, { svg: arrowSvg, text });
     arrowSvg.onclick = () => this._handleClick(arrowId, cells);
     arrowSvg.classList.add(arrowType);
   };
@@ -1391,7 +1385,7 @@ class OutsideClue extends BaseConstraintDisplayItem {
     arrow.appendChild(text);
     arrow.classList.add('outside-arrow');
 
-    return arrow;
+    return { arrowSvg: arrow, text };
   };
 }
 
@@ -1472,7 +1466,6 @@ class GreaterThan extends BaseConstraintDisplayItem {
     const y = (y0 + y1) / 2;
     const cellSize = DisplayItem.CELL_SIZE;
     const COMPARISON_SIZE = 0.1 * cellSize;
-    const INSET = 0;
     const SQUASH = 0.4;
     const dC = Math.sign(x1 - x0);
     const dR = Math.sign(y1 - y0);
@@ -1480,17 +1473,16 @@ class GreaterThan extends BaseConstraintDisplayItem {
       // Vertical comparison
       if (dR === 0) throw new Error("Can't have self comparison");
       return this._makePath([
-        [x - COMPARISON_SIZE, y - dR * COMPARISON_SIZE * SQUASH - dR * INSET],
-        [x, y + dR * COMPARISON_SIZE * SQUASH - dR * INSET],
-        [x + COMPARISON_SIZE, y - dR * COMPARISON_SIZE * SQUASH - dR * INSET]
+        [x - COMPARISON_SIZE, y - dR * COMPARISON_SIZE * SQUASH],
+        [x, y + dR * COMPARISON_SIZE * SQUASH],
+        [x + COMPARISON_SIZE, y - dR * COMPARISON_SIZE * SQUASH]
       ]);
     } else if (dR === 0) {
       // Horizontal comparison
-      if (dC === 0) throw new Error("Can't have self comparison");
       return this._makePath([
-        [x - dC * COMPARISON_SIZE * SQUASH - dC * INSET, y - COMPARISON_SIZE],
-        [x + dC * COMPARISON_SIZE * SQUASH - dC * INSET, y],
-        [x - dC * COMPARISON_SIZE * SQUASH - dC * INSET, y + COMPARISON_SIZE]
+        [x - dC * COMPARISON_SIZE * SQUASH, y - COMPARISON_SIZE],
+        [x + dC * COMPARISON_SIZE * SQUASH, y],
+        [x - dC * COMPARISON_SIZE * SQUASH, y + COMPARISON_SIZE]
       ]);
     }
     throw new Error("Invalid comparison direction");
@@ -1581,6 +1573,7 @@ export class ConstraintDisplay extends DisplayItem {
   }
 
   removeConstraint(constraint, item) {
+    if (!item) return;
     const displayClass = constraint.constructor.DISPLAY_CONFIG.displayClass;
     return this._constraintDisplays.get(displayClass).removeItem(item);
   }

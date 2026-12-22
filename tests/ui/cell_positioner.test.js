@@ -62,4 +62,26 @@ await runTest('cell centers follow the layout for var cells', () => {
     [CELL_SIZE / 2, y + CELL_SIZE + CELL_SIZE / 2]);
 });
 
+await runTest('cellIndexAt returns null for negative and out-of-bounds coordinates', () => {
+  const geometry = CellGeometry.fromGridSize(2);
+  const { positioner } = layoutFor(
+    geometry, [{ prefix: 'VA', count: 3, columns: 2 }]);
+  const { y } = positioner.varCellLayout().layout[0];
+
+  // Negative grid coordinates must not truncate toward zero to row/col 0.
+  assert.equal(positioner.cellIndexAt(-1, 10), null);
+  assert.equal(positioner.cellIndexAt(10, -1), null);
+  assert.equal(positioner.cellIndexAt(-CELL_SIZE + 1, -CELL_SIZE + 1), null);
+
+  // Out-of-bounds past the right/bottom edge.
+  assert.equal(positioner.cellIndexAt(2 * CELL_SIZE, 10), null);
+  assert.equal(positioner.cellIndexAt(10, 2 * CELL_SIZE), null);
+
+  // Var cells: negative x, partial last row, and past bottom.
+  assert.equal(positioner.cellIndexAt(-1, y + 10), null);
+  assert.equal(positioner.cellIndexAt(10, y + 10), geometry.numGridCells);
+  assert.equal(positioner.cellIndexAt(CELL_SIZE + 10, y + CELL_SIZE + 10), null);
+  assert.equal(positioner.cellIndexAt(10, y + 2 * CELL_SIZE), null);
+});
+
 logSuiteComplete('ui/cell_positioner.test.js');

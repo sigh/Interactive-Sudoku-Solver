@@ -12,10 +12,9 @@ const {
 } = await import('../ui/display.js' + self.VERSION_PARAM);
 
 export class DebugManager {
-  constructor(displayContainer, constraintManager, bottomDrawer) {
+  constructor(displayContainer, bottomDrawer) {
     // External dependencies.
     this._displayContainer = displayContainer;
-    this._constraintManager = constraintManager;
     this._bottomDrawer = bottomDrawer;
 
     // DOM.
@@ -82,11 +81,6 @@ export class DebugManager {
       };
       this._setInfoOverlayOnCheck(element, overlayValuesFn);
     }
-
-    // Call reshape so that all dependencies are initialized with the geometry.
-    if (this._geometry) {
-      this.reshape(this._geometry);
-    }
   }
 
   getOptions() {
@@ -115,6 +109,7 @@ export class DebugManager {
     clearDOMNode(this._logView);
     this._infoOverlay.clear();
     this._debugCellHighlighter.clear();
+    this._candidateDisplay.clear();
     clearDOMNode(this._countersElem);
 
     this._logDedupe = {
@@ -214,7 +209,7 @@ export class DebugManager {
     locText += data.loc + ': ';
     locSpan.textContent = locText;
 
-    const msgSpan = document.createElement('msg');
+    const msgSpan = document.createElement('span');
     let msg = data.msg || '';
     if (data.args) {
       msg += ' ' + argsStr;

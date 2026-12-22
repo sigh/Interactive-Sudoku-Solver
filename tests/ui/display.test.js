@@ -180,6 +180,13 @@ await runTest('an empty solution clears shortly after, unless replaced', () => {
   assert.equal(copy.disabled, true);
 });
 
+await runTest('a short incomplete solution keeps copy disabled', () => {
+  const { display, copy } = makeSolutionDisplay();
+  display.setSolution([1]);
+  runFrames();
+  assert.equal(copy.disabled, true);
+});
+
 await runTest('reshaping drops a pending solution', () => {
   const { display } = makeSolutionDisplay();
   display.setSolution(SOLVED_4x4);
@@ -217,6 +224,25 @@ await runTest('a colour is freed when the last item with its key is removed', ()
   picker.removeItem('two');
   assert.equal(picker.pickColor(), color);
   assert.equal(picker.removeItem('two'), false);
+});
+
+await runTest('overlapping items sharing a key preserve their own colours', () => {
+  const picker = new ColorPicker();
+  const c1 = picker.pickColor();
+  picker.addItem('one', c1, 'shared');
+  const c2 = picker.pickColor(null, ['shared']);
+  assert.notEqual(c2, c1);
+  picker.addItem('two', c2, 'shared');
+
+  // Both colours are avoided while both items exist.
+  const c3 = picker.pickColor(null, ['shared']);
+  assert.notEqual(c3, c1);
+  assert.notEqual(c3, c2);
+
+  // Removing the second item frees c2 while keeping c1 reserved on 'shared'.
+  picker.removeItem('two');
+  assert.equal(picker.pickColor('shared'), c1);
+  assert.equal(picker.pickColor(null, ['shared']), c2);
 });
 
 await runTest('once the colours run out, new ones are random', () => {
@@ -257,7 +283,7 @@ await runTest('clicks find the cell under them', () => {
 });
 
 await runTest('var cells extend the grid below it, and can be clicked', () => {
-  const { svg, geometry, interceptor } = makeContainer();
+  const { container, svg, geometry, interceptor } = makeContainer();
   const height = svg.getAttribute('height');
   geometry.addVarCellsForConstraints([new SudokuConstraint.Var('A', '', 4)]);
 
@@ -272,10 +298,25 @@ await runTest('var cells extend the grid below it, and can be clicked', () => {
   assert.equal(interceptor.cellAt(4 * CELL + 10, rowY + 10), null, 'past the last cell');
   assert.equal(interceptor.cellAt(10, rowY - 1), null, 'between the grid and the row');
 
-  // Reshaping drops the var cells.
-  const { container } = makeContainer();
+  // Reshaping the same container drops the var cells and restores height.
   container.reshape(CellGeometry.fromGridSize(9));
-  assert.equal(container.getClickInterceptor().getSvg().children.length, 1);
+  assert.equal(interceptor.getSvg().children.length, 1);
+  const varCells = svg.children.find(g => g.classList.contains('var-cell-group'));
+  assert.equal(varCells.children.length, 0);
+  assert.equal(svg.getAttribute('height'), height);
+});
+
+await runTest('reshaping to a geometry with var cells renders them immediately', () => {
+  const { container, svg, interceptor } = makeContainer();
+  const baseHeight = svg.getAttribute('height');
+  const withVars = CellGeometry.fromGridSize(9);
+  withVars.addVarCellsForConstraints([new SudokuConstraint.Var('A', '', 4)]);
+
+  container.reshape(withVars);
+  assert.equal(interceptor.getSvg().children.length, 2);
+  const varCells = svg.children.find(g => g.classList.contains('var-cell-group'));
+  assert.ok(varCells.children.length > 0);
+  assert.ok(svg.getAttribute('height') > baseHeight);
 });
 
 await runTest("a var cell group's close button removes it", () => {
@@ -359,6 +400,16 @@ await runTest('a region highlight shades its cells inside one inset border', () 
   assert.equal(highlightGroup(svg).children.length, 0);
   highlighter.setCells([]);
   assert.equal(highlightGroup(svg).children.length, 0);
+});
+
+await runTest('highlightRegion skips cells without a position', () => {
+  const { container, geometry, svg } = makeContainer();
+  geometry._varCellRegistry.addGroups(
+    [{ prefix: 'VH', label: '', count: 2, columns: 2, hidden: true }]);
+  const highlighter = container.createRegionHighlighter('region');
+  highlighter.setCells(['R1C1', 'VH1']);
+  const [region] = highlightGroup(svg).children;
+  assert.ok(region.children.length > 0);
 });
 
 await runTest('where region cells touch diagonally, the border cuts across the cells outside', () => {

@@ -61,8 +61,10 @@ const makeDisplay = (geometry = CellGeometry.fromGridSize(9)) => {
 const parse = (str) => SudokuParser.parseString(str).constraints;
 
 // The drawn content of a node, to compare before and after.
+const renderAttrs = (attrs) => JSON.stringify(
+  Object.fromEntries(Object.keys(attrs).sort().map(k => [k, attrs[k]])));
 const render = (node) => node.children
-  ? `<${node.tagName} ${JSON.stringify(node.attrs)} .${node.className} `
+  ? `<${node.tagName} ${renderAttrs(node.attrs)} .${node.className} `
   + `${node.style.display}>${node.children.map(render).join('')}</>`
   : JSON.stringify(node.textContent);
 
@@ -238,10 +240,32 @@ await runTest('DefaultRegions hides the boxes for NoBoxes, and for a non-Sudoku 
   const [item] = draw(new SudokuConstraint.NoBoxes());
   assert.equal(regions.getAttribute('display'), 'none');
   display.removeConstraint(new SudokuConstraint.NoBoxes(), item);
-  assert.notEqual(regions.getAttribute('display'), 'none');
+  assert.equal(regions.getAttribute('display'), null);
 
   const raw = makeDisplay(CellGeometry.fromShapeSpec('9x9~~Raw'));
   assert.equal(raw.group('DefaultRegions').getAttribute('display'), 'none');
+});
+
+await runTest('DefaultRegions updates box borders for RegionSize and interacts with NoBoxes', () => {
+  const { display, group, draw } = makeDisplay(CellGeometry.fromGridSize(8));
+  const regions = group('DefaultRegions');
+  // 8x8 defaults to 2x4 boxes (1 vertical line, 3 horizontal lines).
+  assert.equal(regions.children.length, 4);
+
+  const [sizeItem] = draw(new SudokuConstraint.RegionSize(4));
+  assert.equal(regions.getAttribute('display'), null);
+  // 2x2 boxes (3 vertical lines, 3 horizontal lines).
+  assert.equal(regions.children.length, 6);
+
+  const [noBoxes] = draw(new SudokuConstraint.NoBoxes());
+  assert.equal(regions.getAttribute('display'), 'none');
+  display.removeConstraint(new SudokuConstraint.NoBoxes(), noBoxes);
+  assert.equal(regions.getAttribute('display'), null);
+  assert.equal(regions.children.length, 6);
+
+  display.removeConstraint(new SudokuConstraint.RegionSize(4), sizeItem);
+  assert.equal(regions.getAttribute('display'), null);
+  assert.equal(regions.children.length, 4);
 });
 
 await runTest('Windoku shades its four windows, only while drawn', () => {
@@ -251,7 +275,7 @@ await runTest('Windoku shades its four windows, only while drawn', () => {
   assert.equal(windoku.getAttribute('display'), 'none');
 
   draw(new SudokuConstraint.Windoku());
-  assert.notEqual(windoku.getAttribute('display'), 'none');
+  assert.equal(windoku.getAttribute('display'), null);
 });
 
 await runTest('Diagonal runs corner to corner in its direction', () => {
@@ -373,6 +397,21 @@ await runTest('empty end circles cut the line back to their edge', () => {
   ]);
 });
 
+await runTest('a 2-cell Between trims both endpoints symmetrically from the unmutated centers', () => {
+  const { draw } = makeDisplay();
+  const [between] = draw(...parse('.Between~R1C1~R1C2'));
+  const { path, circles } = lineParts(between);
+
+  assert.equal(circles.length, 2);
+  const radius = circles[0].getAttribute('r');
+  assert.deepEqual([circles[0].getAttribute('cx'), circles[0].getAttribute('cy')], at(1, 1));
+  assert.deepEqual([circles[1].getAttribute('cx'), circles[1].getAttribute('cy')], at(1, 2));
+  assert.deepEqual(pathPoints(path), [
+    [at(1, 1)[0] + radius, at(1, 1)[1]],
+    [at(1, 2)[0] - radius, at(1, 2)[1]],
+  ]);
+});
+
 await runTest('a zipper marks its middle, between cells for an even length', () => {
   const { draw } = makeDisplay();
   const [even, odd] = draw(...parse(
@@ -413,7 +452,8 @@ await runTest('a pill arrow draws the pill over its sum cells, then the arrow', 
   assert.notEqual(b.children[0].getAttribute('id'), mask.getAttribute('id'));
 
   const icon = display.makeConstraintIcon(pillArrow);
-  assert.equal(icon.children[1].getAttribute('mask'), null);
+  assert.equal(byTag(icon, 'mask').length, 0);
+  assert.ok(byTag(icon, 'path').every(p => p.getAttribute('mask') === null));
 });
 
 await runTest('custom lines share a colour per definition', () => {
@@ -483,11 +523,20 @@ await runTestCases('a patterned region fills its cells with its pattern', [
   }
 });
 
-await runTest('indexing colours rows and columns differently', () => {
+await runTest('a shaded region with no cells draws without throwing', () => {
+  const { draw } = makeDisplay();
+  const [item] = draw(new SudokuConstraint.Cage(10));
+  assert.equal(byTag(item, 'path').length, 0);
+  assert.equal(byTag(item, 'text').length, 0);
+});
+
+await runTest('indexing colours rows and columns differently and prefixes pattern ids', () => {
   const { draw } = makeDisplay();
   const color = (item) => byTag(item, 'rect')[0].getAttribute('fill');
   const [col, row] = draw(...parse('.Indexing~C~R1C1.Indexing~R~R2C2'));
   assert.notEqual(color(col), color(row));
+  assert.match(byTag(col, 'pattern')[0].id, /^indexing-\d+$/);
+  assert.match(byTag(row, 'pattern')[0].id, /^indexing-\d+$/);
 });
 
 await runTest('a lunchbox draws a line through its region', () => {
@@ -508,6 +557,21 @@ await runTest('a bordered region is outlined, in a new colour each time', () => 
   assert.notEqual(a.getAttribute('stroke'), b.getAttribute('stroke'));
   assert.equal(a.getAttribute('stroke-width'), inset * 2);
   assert.equal(a.getAttribute('stroke-dasharray'), null);
+});
+
+await runTest('overlapping bordered regions free their colours cleanly on removal', () => {
+  const { draw, display } = makeDisplay();
+  const [first, second] = parse(
+    '.AllDifferent~R1C1~R1C2.AllDifferent~R1C1~R1C3');
+  const [a, b] = draw(first, second);
+  const c1 = a.getAttribute('stroke');
+  const c2 = b.getAttribute('stroke');
+  assert.notEqual(c1, c2);
+
+  display.removeConstraint(second, b);
+  const [c] = draw(...parse('.AllDifferent~R5C5~R5C6'));
+  assert.equal(c.getAttribute('stroke'), c2);
+  assert.notEqual(c.getAttribute('stroke'), c1);
 });
 
 await runTest('a composite is outlined dashed, and its icon is grey', () => {
@@ -671,6 +735,22 @@ await runTest('column clues sit side by side', () => {
 await runTest('a clue for a missing arrow draws nothing', () => {
   const { draw } = makeDisplay();
   assert.deepEqual(draw(new SudokuConstraint.LittleKiller('R5C5', 10)), [null]);
+});
+
+await runTest('removing a null outside clue is a safe no-op', () => {
+  const { display } = makeDisplay();
+  const clue = new SudokuConstraint.LittleKiller('R5C5', 10);
+  display.removeConstraint(clue, null);
+});
+
+await runTest('reshaping clears any selected outside arrow', () => {
+  const { display, geometry, group, inputManager } = makeDisplay();
+  const arrow = arrowFor(group('OutsideClue'), 'R2,-1', inputManager);
+  assert.ok(arrow.classList.contains('selected-arrow'));
+
+  display.reshape(geometry);
+  assert.ok(!arrow.classList.contains('selected-arrow'));
+  assert.equal(inputManager.arrow, null);
 });
 
 // ============================================================================

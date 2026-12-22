@@ -16,10 +16,10 @@ globalThis.sessionStorage = {
   setItem: (k, v) => storage.set(k, String(v)),
 };
 
-const { SolverStateDisplay } = await import('../../js/ui/solver_state_display.js');
+const { SolverStateDisplay, StateHistoryDisplay } = await import('../../js/ui/solver_state_display.js');
 
 // A display with the stats charts closed, so no chart library loads.
-const makeDisplay = () => new SolverStateDisplay(null, {
+const makeDisplay = () => new SolverStateDisplay({
   openTab() { }, closeTab() { }, onTabClose() { },
 });
 
@@ -180,6 +180,17 @@ await runTest('clear empties the output and the progress', () => {
   assert.equal(display._elements.solveStatus.textContent, '');
 });
 
+await runTest('clear cancels a pending state update frame', () => {
+  const display = makeDisplay();
+  display.setState(makeState({ counters: { guesses: 42, progressRatio: 0.5 } }));
+  display.clear();
+  runFrames();
+
+  assert.equal(value(display, 'Guesses'), '');
+  assert.equal(display._elements.progressBar.getAttribute('value'), 0);
+  assert.equal(display._elements.progressPercentage.textContent, '');
+});
+
 // ============================================================================
 // Estimates
 // ============================================================================
@@ -237,6 +248,128 @@ await runTest('batched state snapshots render the final exact estimate', () => {
   display.clear();
   show(display, makeState());
   assert.equal(estimated(), '', 'the next run must not reuse the estimate');
+});
+
+await runTest('large numbers roll the exponent over when rounding hits 10', () => {
+  const display = makeDisplay();
+  const container = document.createElement('span');
+  display._renderLargeNumber(container, 9999999);
+  assert.equal(container.textContent, '1.000×107');
+});
+
+await runTest('StateHistoryDisplay compresses bursts after a long gap', () => {
+  const history = new StateHistoryDisplay({
+    openTab() { }, closeTab() { }, onTabClose() { },
+  });
+  history.MAX_NUM_STATES = 20;
+
+  // One point at t=0, a long pause to t=100s, then a tight burst.
+  history.add(makeState({ timeMs: 0 }));
+  for (let i = 0; i < 40; i++) {
+    history.add(makeState({ timeMs: 100_000 + i * 10 }));
+  }
+
+  assert.ok(history._states.length <= history.MAX_NUM_STATES);
+  assert.equal(history._states.at(-1).timeMs, 100.39);
+});
+
+const withStatsDom = async (createChart, fn) => {
+  const origDocument = globalThis.document;
+  const origChart = globalThis.Chart;
+  const doc = makeFakeDocument();
+  const toggle = doc.createElement('input');
+  toggle.id = 'show-stats-charts-input';
+  const container = doc.createElement('div');
+  container.id = 'stats-container';
+  const loadingNotice = doc.createElement('div');
+  loadingNotice.className = 'loading-notice notice-info';
+  const lazyBody = doc.createElement('div');
+  lazyBody.className = 'lazy-body';
+  lazyBody.hidden = true;
+  container.append(loadingNotice, lazyBody);
+  doc.body.append(toggle, container);
+  globalThis.document = doc;
+  globalThis.Chart = class FakeChart {
+    constructor(ctx, config) { return createChart(ctx, config); }
+    static Ticks = { formatters: { numeric: (v) => String(v) } };
+  };
+  try {
+    const history = new StateHistoryDisplay({
+      openTab() { }, closeTab() { }, onTabClose() { },
+    });
+    await fn({ history, toggle, loadingNotice, lazyBody });
+  } finally {
+    globalThis.Chart = origChart;
+    globalThis.document = origDocument;
+  }
+};
+
+await runTest('StateHistoryDisplay clear updates visible charts and clears active tooltip', async () => {
+  const charts = [];
+  await withStatsDom((ctx, config) => {
+    ctx.offsetParent = {};
+    const chart = {
+      canvas: ctx,
+      data: config.data,
+      updates: 0,
+      hoverLookups: 0,
+      activeCalls: [],
+      tooltip: { setActiveElements(els) { chart.activeCalls.push(els); } },
+      getElementsAtEventForMode() { chart.hoverLookups++; return [{ index: 0 }]; },
+      setActiveElements() { },
+      render() { },
+      update() { chart.updates++; },
+    };
+    charts.push(chart);
+    return chart;
+  }, async ({ history, toggle }) => {
+    toggle.checked = true;
+    await toggle.onchange();
+    runFrames();
+
+    history.add(makeState({ timeMs: 100 }));
+    runFrames();
+
+    const chart = charts[0];
+    chart.canvas.onmousemove({});
+    assert.equal(chart.hoverLookups, 1);
+    assert.deepEqual(chart.activeCalls.at(-1), [{ index: 0, datasetIndex: 0 }]);
+
+    const updatesBefore = chart.updates;
+    history.clear();
+    runFrames();
+    assert.equal(history._states.length, 0);
+    assert.equal(chart.updates, updatesBefore + 1);
+    assert.deepEqual(chart.activeCalls.at(-1), []);
+    // Stale hover event must not be replayed against cleared data.
+    assert.equal(chart.hoverLookups, 1);
+  });
+});
+
+await runTest('StateHistoryDisplay retries chart initialization after a load error', async () => {
+  let shouldThrow = true;
+  await withStatsDom((ctx, config) => {
+    if (shouldThrow) throw new Error('boom');
+    return {
+      canvas: ctx,
+      data: config.data,
+      tooltip: { setActiveElements() { } },
+      setActiveElements() { },
+      render() { },
+      update() { },
+    };
+  }, async ({ history, loadingNotice, lazyBody }) => {
+    await history._initStatsContainer();
+    assert.equal(history._statsInitPromise, null);
+    assert.equal(history._charts.length, 0);
+    assert.match(loadingNotice.textContent, /boom/);
+
+    shouldThrow = false;
+    await history._initStatsContainer();
+    assert.ok(history._charts.length > 0);
+    assert.equal(loadingNotice.hidden, true);
+    assert.equal(lazyBody.hidden, false);
+  });
 });
 
 logSuiteComplete('SolverStateDisplay');

@@ -489,8 +489,7 @@ export class ColorPicker {
   ];
 
   constructor() {
-    this._keyToColors = new Map();
-    this._itemToKeys = new Map();
+    this._itemState = new Map();
     this._keyToItems = new Map();
   }
 
@@ -499,16 +498,24 @@ export class ColorPicker {
   // - Otherwise pick a color that is not used by any of the avoidKeys.
   // - If avoidKeys is not set then avoid all used keys.
   pickColor(key = null, avoidKeys) {
-    if (key !== null && this._keyToColors.has(key)) {
-      return this._keyToColors.get(key);
+    if (key !== null && this._keyToItems.has(key)) {
+      const firstItem = this._keyToItems.get(key).values().next().value;
+      return this._itemState.get(firstItem).color;
     }
 
-    let avoidColors = null;
+    const avoidColors = new Set();
     if (!avoidKeys) {
-      avoidColors = new Set(this._keyToColors.values());
+      for (const state of this._itemState.values()) {
+        avoidColors.add(state.color);
+      }
     } else {
-      avoidColors = new Set(
-        avoidKeys.map(k => this._keyToColors.get(k)));
+      for (const k of avoidKeys) {
+        const items = this._keyToItems.get(k);
+        if (!items) continue;
+        for (const item of items) {
+          avoidColors.add(this._itemState.get(item).color);
+        }
+      }
     }
 
     for (const color of this.COLOR_LIST) {
@@ -523,10 +530,11 @@ export class ColorPicker {
   }
 
   addItem(item, color, ...keys) {
-    this._itemToKeys.set(item, new Set(keys));
-    for (const key of keys) {
-      this._keyToColors.set(key, color);
+    if (this._itemState.has(item)) this.removeItem(item);
 
+    const keySet = new Set(keys);
+    this._itemState.set(item, { color, keys: keySet });
+    for (const key of keySet) {
       if (!this._keyToItems.has(key)) {
         this._keyToItems.set(key, new Set());
       }
@@ -535,26 +543,25 @@ export class ColorPicker {
   }
 
   removeItem(item) {
-    if (!this._itemToKeys.has(item)) return false;
+    const state = this._itemState.get(item);
+    if (!state) return false;
 
-    for (const key of this._itemToKeys.get(item)) {
+    for (const key of state.keys) {
       const keyItems = this._keyToItems.get(key);
       keyItems.delete(item);
       // If there are no more items with this key, then remove it.
       if (!keyItems.size) {
-        this._keyToColors.delete(key);
         this._keyToItems.delete(key);
       }
     }
 
-    this._itemToKeys.delete(item);
+    this._itemState.delete(item);
 
     return true;
   }
 
   clear() {
-    this._keyToColors.clear();
-    this._itemToKeys.clear();
+    this._itemState.clear();
     this._keyToItems.clear();
   }
 };
@@ -596,6 +603,7 @@ export class DisplayContainer {
     this._cellPositioner.reshape(geometry);
     this._highlightDisplay.reshape(geometry);
     this._clickInterceptor.reshape(geometry);
+    this._updateVarCells(geometry.varCellGroups());
 
     geometry.onVarCellsChanged(
       () => this._updateVarCells(geometry.varCellGroups()));
@@ -782,8 +790,9 @@ export class SolutionDisplay extends CellValueDisplay {
     this.renderGridValues(solution, colorFn);
 
     if (this._copyElem) {
-      this._copyElem.disabled = !solution
-        .slice(0, this._geometry.numGridCells)
+      const numGridCells = this._geometry.numGridCells;
+      this._copyElem.disabled = solution.length < numGridCells || !solution
+        .slice(0, numGridCells)
         .every(v => v != null && isFinite(v));
     }
   }
@@ -793,7 +802,6 @@ export class HighlightDisplay extends DisplayItem {
   constructor(svg, cellPositioner) {
     super(svg, cellPositioner);
 
-    this._geometry = null;
     this._applyGridOffset(svg);
     this._groups = new Map();
   }
@@ -845,14 +853,16 @@ export class HighlightDisplay extends DisplayItem {
   // Draw a single border around the region covered by cellIds (cf. how
   // BorderedRegion constraints are drawn), returning the element for removal.
   highlightRegion(cellIds, cssClass, inset = 0) {
-    const cellSet = new Set(
-      cellIds.map(id => this._geometry.parseCellId(id).cellIndex));
+    const cellSet = new Set();
+    for (const id of cellIds) {
+      const cell = this._geometry.parseCellId(id).cellIndex;
+      if (this.cellCenter(cell)) cellSet.add(cell);
+    }
     const region = this._makeRegionBorder(
       cellSet, this._geometry, /* cornerCut= */ true, inset);
     // Shade the interior, behind the border.
     for (const cell of cellSet) {
       const square = this._makeCellSquare(cell);
-      if (!square) continue;
       square.setAttribute('stroke', 'none');
       region.insertBefore(square, region.firstChild);
     }
@@ -1221,10 +1231,6 @@ export class VarCellDisplay extends DisplayItem {
       svg.append(label);
     }
   }
-
-  clear() {
-    clearDOMNode(this._svg);
-  }
 }
 
 export class CellPositioner {
@@ -1284,8 +1290,8 @@ export class CellPositioner {
     const geometry = this._geometry;
 
     // Grid cells.
-    const row = y / cellSize | 0;
-    const col = x / cellSize | 0;
+    const row = Math.floor(y / cellSize);
+    const col = Math.floor(x / cellSize);
     if (row >= 0 && row < geometry.numRows && col >= 0 && col < geometry.numCols) {
       return geometry.cellIndex(row, col);
     }
@@ -1293,8 +1299,8 @@ export class CellPositioner {
     // Var cells.
     for (const { group, columns, rows, y: cellY } of this._varCellLayout.layout) {
       if (y >= cellY && y < cellY + rows * cellSize) {
-        const r = (y - cellY) / cellSize | 0;
-        const c = x / cellSize | 0;
+        const r = Math.floor((y - cellY) / cellSize);
+        const c = Math.floor(x / cellSize);
         const idx = r * columns + c;
         if (c >= 0 && c < columns && idx < group.cells.length) {
           return group.cells[idx];

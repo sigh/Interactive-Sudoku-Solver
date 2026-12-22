@@ -168,7 +168,7 @@ export class SolutionController {
       tabId: 'debug',
       modulePath: '../debug/debug_display.js',
       factory: (module, _container) => new module.DebugManager(
-        displayContainer, constraintManager, bottomDrawer),
+        displayContainer, bottomDrawer),
     }, bottomDrawer);
     this._setUpDebugExtras();
     constraintManager.addReshapeListener(this._debugManager);
@@ -181,7 +181,7 @@ export class SolutionController {
     }, bottomDrawer);
     constraintManager.addReshapeListener(this._flameGraphManager);
 
-    this._stateDisplay = new SolverStateDisplay(this._solutionDisplay, bottomDrawer);
+    this._stateDisplay = new SolverStateDisplay(bottomDrawer);
     constraintManager.addReshapeListener(this._solutionDisplay);
     constraintManager.addReshapeListener(this._chaosRegionBorderDisplay);
     constraintManager.addReshapeListener(this._yinYangShadingDisplay);

@@ -9,9 +9,7 @@ const {
 } = await import('../util.js' + self.VERSION_PARAM);
 
 export class SolverStateDisplay {
-  constructor(solutionDisplay, bottomDrawer) {
-    this._solutionDisplay = solutionDisplay;
-
+  constructor(bottomDrawer) {
     this._elements = {
       progressContainer: document.getElementById('progress-container'),
       stateOutput: document.getElementById('state-output'),
@@ -29,6 +27,7 @@ export class SolverStateDisplay {
   }
 
   _lazyUpdateState(state) {
+    if (!state) return;
     this._displayStateVariables(state);
 
     this._updateProgressBar(state);
@@ -85,13 +84,13 @@ export class SolverStateDisplay {
   }
 
   clear() {
+    this._lazyUpdateState(null);
     for (const v in this._stateVars) {
       this._stateVars[v].textContent = '';
     }
     this._elements.progressBar.setAttribute('value', 0);
     this._elements.progressPercentage.textContent = '';
     this.setSolveStatus(false, '');
-    this._elements.solveStatus.textContent = '';
     this._stateHistory.clear();
   }
 
@@ -158,11 +157,10 @@ export class SolverStateDisplay {
       this._renderNumberWithGaps(container, n);
       return;
     }
-    const exponent = Math.floor(Math.log10(n));
-    const mantissa = n / Math.pow(10, exponent);
+    const [mantissa, exponent] = n.toExponential(3).split('e+');
     clearDOMNode(container);
     container.appendChild(
-      document.createTextNode(mantissa.toFixed(3) + '×10'));
+      document.createTextNode(mantissa + '×10'));
     const sup = document.createElement('sup');
     sup.textContent = exponent;
     container.appendChild(sup);
@@ -232,7 +230,7 @@ export class SolverStateDisplay {
   }
 }
 
-class StateHistoryDisplay {
+export class StateHistoryDisplay {
   CHART_HEIGHT = 120;
   AXIS_WIDTH = 50;
   MAX_NUM_STATES = 1000;
@@ -273,7 +271,7 @@ class StateHistoryDisplay {
     } else {
       // The new state is sufficiently new, so add a new data point.
       this._states.push(newState);
-      this._nextT += this._deltaT;
+      this._nextT = newState.timeMs + this._deltaT;
     }
 
     // NOTE: Both of these defer work until it needs to be done.
@@ -312,7 +310,7 @@ class StateHistoryDisplay {
     for (let i = 0; i < states.length - 1; i++) {
       const state = states[i];
       if (state.timeMs >= nextT) {
-        nextT += deltaT;
+        nextT = state.timeMs + deltaT;
         states[j++] = state;
       }
     }
@@ -325,7 +323,7 @@ class StateHistoryDisplay {
 
     // Update the global deltaT and nextT.
     this._deltaT = deltaT;
-    this._nextT = nextT;
+    this._nextT = states[states.length - 1].timeMs + deltaT;
   }
 
   _updateCharts() {
@@ -345,6 +343,7 @@ class StateHistoryDisplay {
     // NOTE: _states must be updated in place since we have passed it into the
     //       chart.
     this._states.length = 0;
+    this._updateCharts();
   }
 
   _setUpChartToggle() {
@@ -372,12 +371,6 @@ class StateHistoryDisplay {
 
     toggle.onchange = () => setVisible(toggle.checked);
     setVisible(toggle.checked);
-  }
-
-  static _openAndPositionContainer(container) {
-    container.style.top = ((window.innerHeight / 2) - (container.offsetHeight / 2)) + 'px';
-    container.style.left = ((window.innerWidth / 2) - (container.offsetWidth / 2)) + 'px';
-    container.style.display = 'block';
   }
 
   async _initStatsContainer() {
@@ -409,6 +402,8 @@ class StateHistoryDisplay {
         container.querySelector('.loading-notice').hidden = true;
         container.querySelector('.lazy-body').hidden = false;
       } catch (e) {
+        this._statsInitPromise = null;
+        this._charts = [];
         const loadingElement = container.querySelector('.loading-notice');
         loadingElement.textContent = `Failed to load charts: ${e.message}`;
         loadingElement.classList.remove('notice-info');
@@ -551,14 +546,33 @@ class StateHistoryDisplay {
       }
     };
 
+    const clearActive = () => {
+      lastCall = null;
+      currentIndex = -1;
+      for (const chart of charts) {
+        if (chart.canvas.offsetParent === null) continue;
+        chart.tooltip.setActiveElements([]);
+        chart.setActiveElements([]);
+        chart.render();
+      }
+    };
+
     // Setup all charts.
     for (const chart of charts) {
       chart.canvas.onmousemove = e => onMouseMove(e, chart);
+      chart.canvas.onmouseleave = clearActive;
     }
 
     // Pass back a function that will allow us to replay the last call.
     // This is used when the chart is updated to ensure the tooltip is updated
     // if the point under the mouse changes.
-    return () => { lastCall && onMouseMove(...lastCall); };
+    return () => {
+      if (!this._states.length) {
+        if (currentIndex !== -1) clearActive();
+        else lastCall = null;
+        return;
+      }
+      lastCall && onMouseMove(...lastCall);
+    };
   }
 }
