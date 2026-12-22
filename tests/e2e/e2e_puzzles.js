@@ -15,16 +15,16 @@
 
 // Populate PUZZLE_INDEX so the bare-string names below resolve. CLASSIC_9X9 is
 // reused from the 'Classic sudoku' example as a base for several puzzles.
-const { PUZZLE_INDEX } = await import('../../data/example_puzzles.js' + self.VERSION_PARAM);
-await import('../../data/collections.js' + self.VERSION_PARAM);
-const { Base64Codec } = await import('../../js/util.js' + self.VERSION_PARAM);
+const { PUZZLE_INDEX } = await import('../../data/example_puzzles.js');
+await import('../../data/collections.js');
+const { Base64Codec } = await import('../../js/util.js');
 
 const {
   VALID_JIGSAW_LAYOUTS,
   EASY_INVALID_JIGSAW_LAYOUTS,
   FAST_INVALID_JIGSAW_LAYOUTS,
-} = await import('../../data/jigsaw_layouts.js' + self.VERSION_PARAM);
-const { VALID_JIGSAW_BOX_LAYOUTS } = await import('../../data/jigsaw_box_layouts.js' + self.VERSION_PARAM);
+} = await import('../../data/jigsaw_layouts.js');
+const { VALID_JIGSAW_BOX_LAYOUTS } = await import('../../data/jigsaw_box_layouts.js');
 
 // The 'Classic sudoku' example, reused as an input/solution base for several puzzles.
 const CLASSIC_9X9 = PUZZLE_INDEX.get('Classic sudoku');

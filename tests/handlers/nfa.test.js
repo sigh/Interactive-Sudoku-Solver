@@ -4,6 +4,7 @@ import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
+  addVarCells,
   createAccumulator,
   assertTouched,
   valueMask,
@@ -20,9 +21,7 @@ const makeNfaContext = (numCells, numValues, stateSlack = 256) => {
   const cols = Math.min(numCells, numValues);
   const geometry = CellGeometry.fromGridSize(1, cols, numValues);
   if (numCells > cols) {
-    geometry.addVarCellsForConstraints([
-      { getVarCellGroups: () => [{ prefix: 'VN', count: numCells - cols }] },
-    ]);
+    addVarCells(geometry, 'VN', numCells - cols);
   }
   return new GridTestContext({ geometry, stateSlack });
 };

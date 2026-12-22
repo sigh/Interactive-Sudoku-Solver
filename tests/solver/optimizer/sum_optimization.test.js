@@ -5,11 +5,11 @@ import { createCellExclusions } from '../../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
-const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js' + self.VERSION_PARAM);
-const HandlerModule = await import('../../../js/solver/handlers.js' + self.VERSION_PARAM);
-const SumHandlerModule = await import('../../../js/solver/sum_handler.js' + self.VERSION_PARAM);
-const { CellGeometry } = await import('../../../js/cell_geometry.js' + self.VERSION_PARAM);
-const { HandlerSet } = await import('../../../js/solver/engine.js' + self.VERSION_PARAM);
+const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js');
+const HandlerModule = await import('../../../js/solver/handlers.js');
+const SumHandlerModule = await import('../../../js/solver/sum_handler.js');
+const { CellGeometry } = await import('../../../js/cell_geometry.js');
+const { HandlerSet } = await import('../../../js/solver/engine.js');
 
 const createExclusions = (numCells) => createCellExclusions({ allUnique: false, numCells });
 
@@ -451,8 +451,8 @@ await runTest('_fillInSumGap: returns empty for only Var sums on a widened tiny 
 });
 
 await runTest('optimizer builds a Sum containing only a Var cell', async () => {
-  const { SudokuParser } = await import('../../../js/sudoku_parser.js' + self.VERSION_PARAM);
-  const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
+  const { SudokuParser } = await import('../../../js/sudoku_parser.js');
+  const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js');
   const input = '.Shape~1x1~0-9.Var~A~x~1.Sum~0~VA';
 
   assert.doesNotThrow(() => {
@@ -913,8 +913,8 @@ await runTest('_addSumComplementCells: no match when sum not contained', () => {
 });
 
 await runTest('_fillInSumGap: skips grids without a full-house axis and uses effectiveValueInfo', async () => {
-  const { SudokuParser } = await import('../../../js/sudoku_parser.js' + self.VERSION_PARAM);
-  const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
+  const { SudokuParser } = await import('../../../js/sudoku_parser.js');
+  const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js');
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
 
   // 2x2 grid with 3 values: neither axis has length 3, so grid total is not fixed.
@@ -1060,8 +1060,8 @@ await runTest('_makeCombinedSumHandlers: prefilters short sums and preserves eli
 });
 
 await runTest('complete-cancellation checks emit False on mismatched totals', async () => {
-  const { SudokuParser } = await import('../../../js/sudoku_parser.js' + self.VERSION_PARAM);
-  const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
+  const { SudokuParser } = await import('../../../js/sudoku_parser.js');
+  const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js');
 
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
   const g4 = CellGeometry.fromGridSize(4);

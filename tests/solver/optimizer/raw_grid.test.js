@@ -4,10 +4,10 @@ import { runTest, logSuiteComplete } from '../../helpers/test_runner.js';
 
 ensureGlobalEnvironment();
 
-const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
-const { SudokuParser } = await import('../../../js/sudoku_parser.js' + self.VERSION_PARAM);
-const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js' + self.VERSION_PARAM);
-const { CellGeometry } = await import('../../../js/cell_geometry.js' + self.VERSION_PARAM);
+const { SudokuBuilder } = await import('../../../js/solver/sudoku_builder.js');
+const { SudokuParser } = await import('../../../js/sudoku_parser.js');
+const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js');
+const { CellGeometry } = await import('../../../js/cell_geometry.js');
 
 // The optimizations below derive facts from the grid's rows and columns being
 // Sudoku houses, so they must not fire on a Raw grid.

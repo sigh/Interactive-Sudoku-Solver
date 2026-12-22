@@ -19,9 +19,9 @@ ensureGlobalEnvironment();
 
 const PROJECT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-const Collections = await import('../../data/collections.js' + self.VERSION_PARAM);
-const { resolvePuzzleConfig } = await import('../../data/example_puzzles.js' + self.VERSION_PARAM);
-const { SudokuParser } = await import('../../js/sudoku_parser.js' + self.VERSION_PARAM);
+const Collections = await import('../../data/collections.js');
+const { resolvePuzzleConfig } = await import('../../data/example_puzzles.js');
+const { SudokuParser } = await import('../../js/sudoku_parser.js');
 
 for (const [collectionName, collection] of Object.entries(Collections)) {
   if (!Array.isArray(collection)) continue;

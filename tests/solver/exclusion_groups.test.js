@@ -6,9 +6,9 @@ import { createCellExclusions } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
-const { SimpleSolver } = await import('../../js/sandbox/simple_solver.js' + self.VERSION_PARAM);
-const { HandlerUtil } = await import('../../js/solver/handlers.js' + self.VERSION_PARAM);
-const { BitSet } = await import('../../js/util.js' + self.VERSION_PARAM);
+const { SimpleSolver } = await import('../../js/sandbox/simple_solver.js');
+const { HandlerUtil } = await import('../../js/solver/handlers.js');
+const { BitSet } = await import('../../js/util.js');
 
 // Creates a mock cellExclusions object that supports self-exclusions for testing.
 const createMockCellExclusions = (numCells, exclusionMap) => {

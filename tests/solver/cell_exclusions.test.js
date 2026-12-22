@@ -5,9 +5,9 @@ import { GridTestContext, createCellExclusions } from '../helpers/grid_test_util
 
 ensureGlobalEnvironment();
 
-const { CellExclusions, HandlerSet } = await import('../../js/solver/engine.js' + self.VERSION_PARAM);
-const HandlerModule = await import('../../js/solver/handlers.js' + self.VERSION_PARAM);
-const { BitSet } = await import('../../js/util.js' + self.VERSION_PARAM);
+const { CellExclusions, HandlerSet } = await import('../../js/solver/engine.js');
+const HandlerModule = await import('../../js/solver/handlers.js');
+const { BitSet } = await import('../../js/util.js');
 
 const context = new GridTestContext({ gridSize: 9 });
 const GEOMETRY_9x9 = context.geometry;

@@ -4,6 +4,7 @@ import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
+  addVarCells,
   createAccumulator,
   valueMask0,
   assertTouched,
@@ -59,9 +60,7 @@ await runTest('DoppelgangerZero constructor accepts 3 state cells', () => {
 await runTest('v=1: excludes fixed value among var cells at indices > 255', () => {
   const numCells = 303;
   const geometry = makeShape();
-  geometry.addVarCellsForConstraints([
-    { getVarCellGroups: () => [{ prefix: 'VT', count: numCells - geometry.numGridCells }] },
-  ]);
+  addVarCells(geometry, 'VT', numCells - geometry.numGridCells);
   const context = new GridTestContext({ geometry });
   const gridCell = 0;
   const stateCells = [300, 301, 302];

@@ -3,20 +3,13 @@ import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import { ScriptedStepSolver } from '../helpers/scripted_step_solver.js';
-import { makeFakeDocument } from '../helpers/mock_dom.js';
+import { makeFakeDocument, makeStorage } from '../helpers/mock_dom.js';
 
 const frames = [];
 
 ensureGlobalEnvironment({ needWindow: true, documentValue: makeFakeDocument() });
 globalThis.window.requestAnimationFrame = (cb) => frames.push(cb);
 
-const makeStorage = () => {
-  const data = new Map();
-  return {
-    getItem: (k) => data.get(k) ?? null,
-    setItem: (k, v) => data.set(k, String(v)),
-  };
-};
 globalThis.sessionStorage = makeStorage();
 globalThis.localStorage = makeStorage();
 

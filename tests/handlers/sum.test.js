@@ -4,6 +4,7 @@ import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
+  addVarCells,
   createCellExclusions,
   createAccumulator,
   assertTouched,
@@ -705,9 +706,7 @@ await runTest('Sum with 0 cells and nonzero sum fails initialization', () => {
 const makeHighIndexContext = (numCells) => {
   const geometry = CellGeometry.fromGridSize(9);
   if (numCells > geometry.numGridCells) {
-    geometry.addVarCellsForConstraints([
-      { getVarCellGroups: () => [{ prefix: 'VT', count: numCells - geometry.numGridCells }] },
-    ]);
+    addVarCells(geometry, 'VT', numCells - geometry.numGridCells);
   }
   return new GridTestContext({ geometry });
 };

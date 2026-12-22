@@ -6,12 +6,12 @@ import { createCellExclusions } from '../../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
-const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js' + self.VERSION_PARAM);
-const HandlerModule = await import('../../../js/solver/handlers.js' + self.VERSION_PARAM);
-const { CellGeometry } = await import('../../../js/cell_geometry.js' + self.VERSION_PARAM);
-const { SudokuConstraint } = await import('../../../js/sudoku_constraint.js' + self.VERSION_PARAM);
-const { HandlerSet } = await import('../../../js/solver/engine.js' + self.VERSION_PARAM);
-const { ChaosConstruction } = await import('../../../js/solver/chaos_handler.js' + self.VERSION_PARAM);
+const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js');
+const HandlerModule = await import('../../../js/solver/handlers.js');
+const { CellGeometry } = await import('../../../js/cell_geometry.js');
+const { SudokuConstraint } = await import('../../../js/sudoku_constraint.js');
+const { HandlerSet } = await import('../../../js/solver/engine.js');
+const { ChaosConstruction } = await import('../../../js/solver/chaos_handler.js');
 
 const makeChaosShape = () => {
   const geometry = CellGeometry.fromGridSize(9);

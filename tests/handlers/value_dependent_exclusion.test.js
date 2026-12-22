@@ -4,6 +4,7 @@ import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
+  addVarCells,
   createAccumulator,
   assertTouched,
   createCellExclusions,
@@ -126,9 +127,7 @@ await runTest('ValueDependentExclusion should iterate map length, not geometry.n
 await runTest('ValueDependentExclusion excludes a mapped cell at index > 255', () => {
   const numCells = 301;
   const context = new GridTestContext({ gridSize: [2, 2], numValues: 4 });
-  context.geometry.addVarCellsForConstraints([
-    { getVarCellGroups: () => [{ prefix: 'VT', count: numCells - context.geometry.numGridCells }] },
-  ]);
+  addVarCells(context.geometry, 'VT', numCells - context.geometry.numGridCells);
   // value 2 maps to the high-index cell 300.
   const handler = new ValueDependentUniqueValueExclusion(0, [[], [300], [], []]);
 

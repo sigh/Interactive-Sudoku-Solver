@@ -8,6 +8,7 @@ import { ensureGlobalEnvironment } from './helpers/test_env.js';
 import {
   TestSuiteFailure,
   formatError,
+  formatFailureLocation,
   getTestStats,
   resetCurrentSuite,
 } from './helpers/test_runner.js';
@@ -29,6 +30,7 @@ const parseSeed = (raw) => {
 
 const parseArgs = (argv) => {
   const options = {
+    excludes: [],
     failFast: false,
     filters: [],
     isolate: false,
@@ -49,6 +51,18 @@ const parseArgs = (argv) => {
       options.filters.push(filter);
     } else if (arg.startsWith('--filter=')) {
       options.filters.push(arg.slice('--filter='.length));
+    } else if (arg === '--exclude') {
+      const exclude = argv[++i];
+      if (!exclude) throw new Error('--exclude requires a value');
+      options.excludes.push(exclude);
+    } else if (arg.startsWith('--exclude=')) {
+      options.excludes.push(arg.slice('--exclude='.length));
+    } else if (arg === '--test') {
+      const testFilter = argv[++i];
+      if (!testFilter) throw new Error('--test requires a value');
+      options.childFlags.push(`--test=${testFilter}`);
+    } else if (arg.startsWith('--test=')) {
+      options.childFlags.push(arg);
     } else if (arg === '--isolate') {
       options.isolate = true;
     } else if (arg === '--shuffle') {
@@ -131,8 +145,9 @@ const runIsolatedSuite = async (testFiles, options) => {
   return { failures, filesRun };
 };
 
-const matchesFilters = (testFile, filters) => (
-  filters.length === 0 || filters.some(filter => testFile.includes(filter))
+const matchesFilters = (testFile, filters, excludes = []) => (
+  (filters.length === 0 || filters.some(filter => testFile.includes(filter))) &&
+  !excludes.some(exclude => testFile.includes(exclude))
 );
 
 const indent = (text, spaces = 4) => text
@@ -145,7 +160,9 @@ const logFailure = (error) => {
     console.error(`  FAIL: ${error.failures.length} ${error.failures.length === 1 ? 'test' : 'tests'} failed`);
     for (const failure of error.failures) {
       const message = failure.error?.message ?? String(failure.error);
+      const location = formatFailureLocation(failure.error);
       console.error(`    - ${failure.name}: ${message}`);
+      if (location) console.error(`      ${location}`);
     }
     return;
   }
@@ -183,14 +200,14 @@ let orderedTests = [
     .filter((name) => !largeTests.includes(name))
     .sort(),
   ...largeTests.filter((name) => discoveredTests.includes(name)),
-].filter(testFile => matchesFilters(testFile, options.filters));
+].filter(testFile => matchesFilters(testFile, options.filters, options.excludes));
 
 if (options.shuffle) {
   shuffleArray(orderedTests, new RandomIntGenerator(options.seed));
 }
 
 if (orderedTests.length === 0) {
-  console.warn(options.filters.length
+  console.warn((options.filters.length || options.excludes.length)
     ? 'No test files matched the provided filters.'
     : 'No test files (*.test.js) found under tests/.');
   process.exit(0);
@@ -226,6 +243,48 @@ let filesRun = 0;
 ensureGlobalEnvironment();
 await import('./helpers/preload_guards.js');
 
+const snapshotGlobals = () => {
+  const descriptors = new Map();
+  for (const key of Reflect.ownKeys(globalThis)) {
+    descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  return {
+    descriptors,
+    console: { log: console.log, warn: console.warn, error: console.error },
+  };
+};
+
+const restoreGlobals = (baseline) => {
+  for (const key of Reflect.ownKeys(globalThis)) {
+    if (!baseline.descriptors.has(key) &&
+      Object.getOwnPropertyDescriptor(globalThis, key)?.configurable) {
+      delete globalThis[key];
+    }
+  }
+  for (const [key, desc] of baseline.descriptors) {
+    const current = Object.getOwnPropertyDescriptor(globalThis, key);
+    if (current &&
+      current.value === desc.value &&
+      current.get === desc.get &&
+      current.set === desc.set &&
+      current.writable === desc.writable &&
+      current.enumerable === desc.enumerable &&
+      current.configurable === desc.configurable) {
+      continue;
+    }
+    if (desc.configurable) {
+      Object.defineProperty(globalThis, key, desc);
+    } else if (desc.writable) {
+      globalThis[key] = desc.value;
+    }
+  }
+  console.log = baseline.console.log;
+  console.warn = baseline.console.warn;
+  console.error = baseline.console.error;
+};
+
+const baselineGlobals = snapshotGlobals();
+
 for (const testFile of orderedTests) {
   filesRun++;
   if (!options.quiet) console.log(`▶ Running ${testFile}`);
@@ -235,6 +294,8 @@ for (const testFile of orderedTests) {
     failures.push({ file: testFile, error });
     logFailure(error);
     if (options.failFast) break;
+  } finally {
+    restoreGlobals(baselineGlobals);
   }
 }
 

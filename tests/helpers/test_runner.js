@@ -7,6 +7,23 @@ const _verbose = process.argv.includes('--verbose');
 const _quiet = process.argv.includes('--quiet');
 const _timings = process.argv.includes('--timings');
 
+const parseTestFilters = (argv) => {
+  const filters = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--test') {
+      const value = argv[++i];
+      if (!value) throw new Error('--test requires a value');
+      filters.push(value);
+    } else if (arg.startsWith('--test=')) {
+      filters.push(arg.slice('--test='.length));
+    }
+  }
+  return filters;
+};
+
+const _testFilters = parseTestFilters(process.argv.slice(2));
+
 export class TestSuiteFailure extends Error {
   constructor(suiteName, failures, testCount, elapsedMs) {
     super(`${suiteName}: ${failures.length} ${failures.length === 1 ? 'test' : 'tests'} failed`);
@@ -24,6 +41,21 @@ export const formatError = (error) => {
   return String(error);
 };
 
+export const formatFailureLocation = (error) => {
+  const stack = error?.stack;
+  if (typeof stack !== 'string') return '';
+  for (const rawLine of stack.split('\n')) {
+    const line = rawLine.trim();
+    if (!line.startsWith('at ')) continue;
+    if (line.includes('node:assert') || line.includes('node:internal') ||
+      line.includes('tests/helpers/test_runner.js')) {
+      continue;
+    }
+    return line;
+  }
+  return '';
+};
+
 const resetSuiteState = () => {
   _suiteCount = 0;
   _suiteFailures = [];
@@ -31,6 +63,9 @@ const resetSuiteState = () => {
 };
 
 export const runTest = async (name, fn) => {
+  if (_testFilters.length > 0 && !_testFilters.some(f => name.includes(f))) {
+    return;
+  }
   _suiteCount++;
   _totalCount++;
 
@@ -43,7 +78,13 @@ export const runTest = async (name, fn) => {
     _totalFailures++;
     _suiteFailures.push({ name, error });
     console.error(`  ✗ ${name}`);
-    if (_verbose) console.error(formatError(error));
+    if (_verbose) {
+      console.error(formatError(error));
+    } else {
+      console.error(`    ${error?.message ?? String(error)}`);
+      const location = formatFailureLocation(error);
+      if (location) console.error(`    ${location}`);
+    }
   }
 };
 
@@ -59,16 +100,22 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const logSuiteComplete = (suiteName, count) => {
   const elapsed = performance.now() - _suiteStart;
   const ms = elapsed.toFixed(0);
-  if (count !== undefined) {
-    _totalCount += count - _suiteCount;
-    _suiteCount = count;
+  const effectiveCount = _testFilters.length > 0 ? undefined : count;
+  if (effectiveCount !== undefined) {
+    _totalCount += effectiveCount - _suiteCount;
+    _suiteCount = effectiveCount;
   }
-  const n = count ?? _suiteCount;
+  const n = effectiveCount ?? _suiteCount;
 
   if (_suiteFailures.length > 0) {
     const failures = _suiteFailures;
     resetSuiteState();
     throw new TestSuiteFailure(suiteName, failures, n, elapsed);
+  }
+
+  if (_testFilters.length > 0 && n === 0) {
+    resetSuiteState();
+    return;
   }
 
   if (!_quiet) console.log(`All ${suiteName} tests passed. (${plural(n, 'test')} in ${ms}ms)`);

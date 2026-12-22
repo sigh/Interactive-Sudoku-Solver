@@ -4,11 +4,11 @@ import { runTest, logSuiteComplete } from '../../helpers/test_runner.js';
 
 ensureGlobalEnvironment();
 
-const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js' + self.VERSION_PARAM);
-const HandlerModule = await import('../../../js/solver/handlers.js' + self.VERSION_PARAM);
-const { CellGeometry } = await import('../../../js/cell_geometry.js' + self.VERSION_PARAM);
-const { HandlerSet } = await import('../../../js/solver/engine.js' + self.VERSION_PARAM);
-const { SudokuConstraintBase } = await import('../../../js/sudoku_constraint.js' + self.VERSION_PARAM);
+const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js');
+const HandlerModule = await import('../../../js/solver/handlers.js');
+const { CellGeometry } = await import('../../../js/cell_geometry.js');
+const { HandlerSet } = await import('../../../js/solver/engine.js');
+const { SudokuConstraintBase } = await import('../../../js/sudoku_constraint.js');
 
 // =============================================================================
 // _addPerfectAllDifferentHandlers tests

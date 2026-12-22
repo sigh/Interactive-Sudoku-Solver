@@ -5,8 +5,8 @@ import { createCellExclusions } from '../../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
-const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js' + self.VERSION_PARAM);
-const HandlerModule = await import('../../../js/solver/handlers.js' + self.VERSION_PARAM);
+const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js');
+const HandlerModule = await import('../../../js/solver/handlers.js');
 
 const createExclusions = (numCells) => createCellExclusions({ allUnique: false, numCells });
 

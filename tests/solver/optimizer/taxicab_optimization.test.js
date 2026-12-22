@@ -5,11 +5,11 @@ import { createCellExclusions } from '../../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
-const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js' + self.VERSION_PARAM);
-const HandlerModule = await import('../../../js/solver/handlers.js' + self.VERSION_PARAM);
-const { CellGeometry } = await import('../../../js/cell_geometry.js' + self.VERSION_PARAM);
-const { HandlerSet } = await import('../../../js/solver/engine.js' + self.VERSION_PARAM);
-const { LookupTables } = await import('../../../js/solver/lookup_tables.js' + self.VERSION_PARAM);
+const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js');
+const HandlerModule = await import('../../../js/solver/handlers.js');
+const { CellGeometry } = await import('../../../js/cell_geometry.js');
+const { HandlerSet } = await import('../../../js/solver/engine.js');
+const { LookupTables } = await import('../../../js/solver/lookup_tables.js');
 
 const createTaxicabHandler = (cell, numValues) => {
   const valueMap = Array.from({ length: numValues }, () => []);

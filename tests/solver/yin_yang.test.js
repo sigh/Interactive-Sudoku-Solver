@@ -4,8 +4,8 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 
 ensureGlobalEnvironment();
 
-const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
-const { SudokuParser } = await import('../../js/sudoku_parser.js' + self.VERSION_PARAM);
+const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js');
+const { SudokuParser } = await import('../../js/sudoku_parser.js');
 
 // Solution counts for the YinYang grid type and the Yin-Yang overlay
 // constraint, verified against brute-force enumeration of the TRUE yin-yang

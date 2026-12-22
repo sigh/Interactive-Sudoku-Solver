@@ -11,12 +11,12 @@ import {
 
 ensureGlobalEnvironment();
 
-const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js' + self.VERSION_PARAM);
-const { CellGeometry } = await import('../../../js/cell_geometry.js' + self.VERSION_PARAM);
-const { SudokuConstraint } = await import('../../../js/sudoku_constraint.js' + self.VERSION_PARAM);
-const { HandlerSet } = await import('../../../js/solver/engine.js' + self.VERSION_PARAM);
-const { LookupTables } = await import('../../../js/solver/lookup_tables.js' + self.VERSION_PARAM);
-const { ChaosConstruction, ChaosArrow } = await import('../../../js/solver/chaos_handler.js' + self.VERSION_PARAM);
+const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js');
+const { CellGeometry } = await import('../../../js/cell_geometry.js');
+const { SudokuConstraint } = await import('../../../js/sudoku_constraint.js');
+const { HandlerSet } = await import('../../../js/solver/engine.js');
+const { LookupTables } = await import('../../../js/solver/lookup_tables.js');
+const { ChaosConstruction, ChaosArrow } = await import('../../../js/solver/chaos_handler.js');
 
 const makeChaosGrid = (geometry) => {
   const grid = new Uint16Array(

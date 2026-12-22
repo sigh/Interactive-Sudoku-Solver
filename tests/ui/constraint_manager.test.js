@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { FakeFormData, makeFakeDocument } from '../helpers/mock_dom.js';
+import { FakeFormData, makeFakeDocument, makeStorage } from '../helpers/mock_dom.js';
 import { constraintPage } from '../helpers/page_markup.js';
 
 ensureGlobalEnvironment({ needWindow: true, documentValue: makeFakeDocument() });
@@ -14,14 +14,6 @@ const runFrames = () => { for (const cb of frames.splice(0)) cb(); };
 globalThis.addEventListener = () => { };
 globalThis.removeEventListener = () => { };
 
-const makeStorage = () => {
-  const data = new Map();
-  return {
-    getItem: (k) => data.get(k) ?? null,
-    setItem: (k, v) => data.set(k, String(v)),
-    clear: () => data.clear(),
-  };
-};
 globalThis.sessionStorage = makeStorage();
 globalThis.localStorage = makeStorage();
 

@@ -4,6 +4,7 @@ import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, runTestCases, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
+  addVarCells,
   createCellExclusions,
   createStateAllocator,
   createAccumulator,
@@ -205,10 +206,7 @@ await runTest('ConnectedValues: invalid values are rejected', () => {
 await runTest('ConnectedValues: full-grid var cell group uses grid adjacency', () => {
   const context = makeContext();
   const geometry = context.geometry;
-  geometry.addVarCellsForConstraints([
-    { getVarCellGroups: () => [{ prefix: 'VL', count: geometry.numGridCells }] },
-  ]);
-  const varCells = geometry.varCellsForGroup('VL');
+  const varCells = addVarCells(geometry, 'VL', geometry.numGridCells);
   const handler = new ConnectedValues(geometry.numGridCells, varCells[0], new Map([[[1], 0]]));
 
   const grid = context.grid;
@@ -230,11 +228,9 @@ await runTest('ConnectedValues: full-grid var cell group uses grid adjacency', (
 await runTest('ConnectedValues: handler size must match the var cell group', () => {
   const context = makeContext();
   const geometry = context.geometry;
-  geometry.addVarCellsForConstraints([
-    { getVarCellGroups: () => [{ prefix: 'VP', count: 4 }] },
-  ]);
+  const vpCells = addVarCells(geometry, 'VP', 4);
   const handler = new ConnectedValues(
-    geometry.numGridCells, geometry.varCellsForGroup('VP')[0], new Map([[[1], 0]]));
+    geometry.numGridCells, vpCells[0], new Map([[[1], 0]]));
   assert.throws(
     () => context.initializeHandler(handler, {
       cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
@@ -246,10 +242,7 @@ await runTest('ConnectedValues: var cell group smaller than the grid works', () 
   const context = makeContext();  // 4x4 grid
   const geometry = context.geometry;
   // 6 cells laid out 2 rows x 3 cols.
-  geometry.addVarCellsForConstraints([
-    { getVarCellGroups: () => [{ prefix: 'VS', count: 6, columns: 3 }] },
-  ]);
-  const offset = geometry.varCellsForGroup('VS')[0];
+  const offset = addVarCells(geometry, 'VS', 6, 3)[0];
   const handler = new ConnectedValues(6, offset, new Map([[[1], 0]]));
   const grid = context.grid;
   assert.equal(
@@ -274,11 +267,9 @@ await runTest('ConnectedValues: var cell group smaller than the grid works', () 
 await runTest('ConnectedValues: an offset inside a var cell group is rejected', () => {
   const context = makeContext();
   const geometry = context.geometry;
-  geometry.addVarCellsForConstraints([
-    { getVarCellGroups: () => [{ prefix: 'VM', count: geometry.numGridCells }] },
-  ]);
+  const vmCells = addVarCells(geometry, 'VM', geometry.numGridCells);
   const handler = new ConnectedValues(
-    geometry.numGridCells, geometry.varCellsForGroup('VM')[1], new Map([[[1], 0]]));
+    geometry.numGridCells, vmCells[1], new Map([[[1], 0]]));
   assert.throws(
     () => context.initializeHandler(handler, {
       cellExclusions: createCellExclusions({ allUnique: false, numCells: geometry.totalCells() }),
@@ -290,10 +281,7 @@ await runTest('ConnectedValues: var group uses its own column count, not the gri
   const context = makeContext();  // 4x4 grid
   const geometry = context.geometry;
   // 16 cells laid out 2 rows x 8 cols — a different shape from the grid.
-  geometry.addVarCellsForConstraints([
-    { getVarCellGroups: () => [{ prefix: 'VW', count: 16, columns: 8 }] },
-  ]);
-  const offset = geometry.varCellsForGroup('VW')[0];
+  const offset = addVarCells(geometry, 'VW', 16, 8)[0];
   const handler = new ConnectedValues(16, offset, new Map([[[1], 0]]));
   const grid = context.grid;
   assert.equal(

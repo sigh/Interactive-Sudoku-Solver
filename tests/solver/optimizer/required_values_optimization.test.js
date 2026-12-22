@@ -10,9 +10,9 @@ import {
 
 ensureGlobalEnvironment();
 
-const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js' + self.VERSION_PARAM);
-const HandlerModule = await import('../../../js/solver/handlers.js' + self.VERSION_PARAM);
-const { HandlerSet } = await import('../../../js/solver/engine.js' + self.VERSION_PARAM);
+const { SudokuConstraintOptimizer } = await import('../../../js/solver/optimizer.js');
+const HandlerModule = await import('../../../js/solver/handlers.js');
+const { HandlerSet } = await import('../../../js/solver/engine.js');
 
 // Run `_optimizeRequiredValues` over a single handler on a 4x4 grid (values
 // 1-4, so restriction sets stay small enough to assert on directly).

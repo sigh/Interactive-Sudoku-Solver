@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, runTestCases, logSuiteComplete } from '../helpers/test_runner.js';
-import { FakeFormData, h, makeFakeDocument } from '../helpers/mock_dom.js';
+import { FakeFormData, h, makeFakeDocument, makeStorage } from '../helpers/mock_dom.js';
 import {
   cellGroupPanel, compositeForm, customConstraintForm, globalCheckboxes,
   layoutCheckboxes, multiCellForm, multiValueForm, outsideClueOptions,
@@ -33,14 +33,6 @@ const runTimers = () => {
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-const makeStorage = () => {
-  const data = new Map();
-  return {
-    getItem: (k) => data.get(k) ?? null,
-    setItem: (k, v) => data.set(k, String(v)),
-    clear: () => data.clear(),
-  };
-};
 globalThis.sessionStorage = makeStorage();
 globalThis.localStorage = makeStorage();
 

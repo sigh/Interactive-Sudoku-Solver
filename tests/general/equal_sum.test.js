@@ -5,9 +5,9 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 
 ensureGlobalEnvironment();
 
-const { SimpleSolver } = await import('../../js/sandbox/simple_solver.js' + self.VERSION_PARAM);
-const { SudokuConstraint } = await import('../../js/sudoku_constraint.js' + self.VERSION_PARAM);
-const { SudokuParser } = await import('../../js/sudoku_parser.js' + self.VERSION_PARAM);
+const { SimpleSolver } = await import('../../js/sandbox/simple_solver.js');
+const { SudokuConstraint } = await import('../../js/sudoku_constraint.js');
+const { SudokuParser } = await import('../../js/sudoku_parser.js');
 
 // ---------------------------------------------------------------------------
 // Data model: the instance holds segments as arrays; serialization delimits

@@ -5,10 +5,10 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 
 ensureGlobalEnvironment();
 
-const { SimpleSolver } = await import('../../js/sandbox/simple_solver.js' + self.VERSION_PARAM);
-const { SudokuConstraint } = await import('../../js/sudoku_constraint.js' + self.VERSION_PARAM);
-const { SudokuParser } = await import('../../js/sudoku_parser.js' + self.VERSION_PARAM);
-const { javascriptSpecToNFA, SEGMENT_BREAK } = await import('../../js/nfa_builder.js' + self.VERSION_PARAM);
+const { SimpleSolver } = await import('../../js/sandbox/simple_solver.js');
+const { SudokuConstraint } = await import('../../js/sudoku_constraint.js');
+const { SudokuParser } = await import('../../js/sudoku_parser.js');
+const { javascriptSpecToNFA, SEGMENT_BREAK } = await import('../../js/nfa_builder.js');
 
 // Strictly increasing within each segment; reset at the segment boundary.
 const incSpec = {

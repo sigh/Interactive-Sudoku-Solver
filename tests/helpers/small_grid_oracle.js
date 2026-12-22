@@ -10,9 +10,9 @@ import { ensureGlobalEnvironment } from './test_env.js';
 
 ensureGlobalEnvironment();
 
-const { SudokuParser } = await import('../../js/sudoku_parser.js' + self.VERSION_PARAM);
-const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
-const { LookupTables } = await import('../../js/solver/lookup_tables.js' + self.VERSION_PARAM);
+const { SudokuParser } = await import('../../js/sudoku_parser.js');
+const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js');
+const { LookupTables } = await import('../../js/solver/lookup_tables.js');
 
 // --- Independent universe enumerators ----------------------------------------
 
@@ -127,36 +127,43 @@ export const expectedSupportCounts = (solutions, numCells, numValues, minValue, 
   return counts;
 };
 
-// Verify a constraint string against an independent universe + predicate:
-// checks countSolutions(), full solution set equality, and solveAllPossibilities(k)
-// counts + callback witness soundness/uniqueness for each threshold in `thresholds`.
+// Verify a constraint (string or SudokuConstraint instance) against an
+// independent universe + predicate: checks countSolutions(), full solution set
+// equality, and solveAllPossibilities(k) counts + callback witness
+// soundness/uniqueness for each threshold in `thresholds`.
 export const verifySolverAgainstOracle = (
-  constraintStr,
+  constraint,
   universe,
   predicate,
-  { thresholds = [1, 2], label = constraintStr } = {},
+  {
+    thresholds = [1, 2],
+    includeVarCells = false,
+    label = typeof constraint === 'string' ? constraint : 'constraint',
+  } = {},
 ) => {
   const expected = universe.filter(predicate);
   const expectedKeys = new Set(expected.map(boardKey));
   assert.equal(expectedKeys.size, expected.length, `${label}: duplicate boards in universe`);
 
-  const parsed = SudokuParser.parseString(constraintStr);
+  const parsed = typeof constraint === 'string'
+    ? SudokuParser.parseString(constraint)
+    : constraint;
   const solver = SudokuBuilder.build(parsed);
   const geometry = solver.geometry();
-  const numGridCells = geometry.numGridCells;
+  const numCells = includeVarCells ? geometry.totalCells() : geometry.numGridCells;
   const numValues = geometry.numValues;
   const minValue = geometry.minValue();
 
   // 1. Exact countSolutions()
   assert.equal(solver.countSolutions(), expected.length, `${label}: countSolutions mismatch`);
 
-  // 2. Full enumerated solution set (projected onto main grid cells; tests
-  //    expect 1-to-1 main-grid solutions when no free auxiliary variables exist).
+  // 2. Full enumerated solution set (projected onto main grid cells by default,
+  //    or all cells including var cells when includeVarCells is true).
   const actualKeys = new Set();
   for (let i = 0; ; i++) {
     const sol = solver.nthSolution(i);
     if (!sol) break;
-    const key = Array.from(sol.slice(0, numGridCells)).join(',');
+    const key = Array.from(sol.slice(0, numCells)).join(',');
     assert.ok(!actualKeys.has(key), `${label}: duplicate solution from nthSolution(${i}): ${key}`);
     assert.ok(expectedKeys.has(key), `${label}: invalid solution from nthSolution(${i}): ${key}`);
     actualKeys.add(key);
@@ -165,25 +172,25 @@ export const verifySolverAgainstOracle = (
 
   // 3. solveAllPossibilities(k) + callback witnesses
   for (const k of thresholds) {
-    const expCounts = expectedSupportCounts(expected, numGridCells, numValues, minValue, k);
+    const expCounts = expectedSupportCounts(expected, numCells, numValues, minValue, k);
     const seenWitnesses = new Set();
-    const observedCounts = new Uint8Array(numGridCells * numValues);
+    const observedCounts = new Uint8Array(numCells * numValues);
 
     solver.setProgressCallback((data) => {
       for (const sol of data?.solutions ?? []) {
-        const main = sol.slice(0, numGridCells);
-        const key = Array.from(main).join(',');
+        const slice = sol.slice(0, numCells);
+        const key = Array.from(slice).join(',');
         assert.ok(expectedKeys.has(key), `${label} k=${k}: invalid witness ${key}`);
         assert.ok(!seenWitnesses.has(key), `${label} k=${k}: duplicate witness ${key}`);
         seenWitnesses.add(key);
-        for (let c = 0; c < numGridCells; c++) {
-          const idx = c * numValues + (main[c] - minValue);
+        for (let c = 0; c < numCells; c++) {
+          const idx = c * numValues + (slice[c] - minValue);
           if (observedCounts[idx] < k) observedCounts[idx]++;
         }
       }
     }, 1);
 
-    const actualCounts = solver.solveAllPossibilities(k).slice(0, numGridCells * numValues);
+    const actualCounts = solver.solveAllPossibilities(k).slice(0, numCells * numValues);
     solver.setProgressCallback(null, 0);
 
     assert.deepEqual(actualCounts, expCounts, `${label} k=${k}: support counts mismatch`);

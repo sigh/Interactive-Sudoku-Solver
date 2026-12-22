@@ -11,10 +11,10 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 
 ensureGlobalEnvironment();
 
-const { SudokuParser } = await import('../../js/sudoku_parser.js' + self.VERSION_PARAM);
-const { SudokuConstraint } = await import('../../js/sudoku_constraint.js' + self.VERSION_PARAM);
-const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js' + self.VERSION_PARAM);
-const { RandomIntGenerator } = await import('../../js/util.js' + self.VERSION_PARAM);
+const { SudokuParser } = await import('../../js/sudoku_parser.js');
+const { SudokuConstraint } = await import('../../js/sudoku_constraint.js');
+const { SudokuBuilder } = await import('../../js/solver/sudoku_builder.js');
+const { RandomIntGenerator } = await import('../../js/util.js');
 
 const PUZZLES = [
   ['4x4-givens', '.Shape~4x4.~R1C1_1~R2C3_2'],

@@ -4,10 +4,12 @@ import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
+  addVarCells,
   applyCandidates,
   createAccumulator,
   createCellExclusions,
   initTypedHandler,
+  noExclusions,
   valueMask,
 } from '../helpers/grid_test_utils.js';
 
@@ -26,8 +28,6 @@ const {
   True,
 } = await import('../../js/solver/handlers.js');
 const { Sum } = await import('../../js/solver/sum_handler.js');
-
-const noExclusions = (numCells) => createCellExclusions({ numCells, allUnique: false });
 
 // =============================================================================
 // And / Sum internal flag and exclusion-graph sharing
@@ -222,9 +222,7 @@ await runTest('Sum splits more than 16 singleton exclusion groups into _coeffGro
 await runTest('Sum over > 255 cells assigns non-zero _exclusionGroupIds for every position', () => {
   const numCells = 260;
   const geometry = CellGeometry.fromGridSize(9);
-  geometry.addVarCellsForConstraints([
-    { getVarCellGroups: () => [{ prefix: 'VT', count: numCells - geometry.numGridCells }] },
-  ]);
+  addVarCells(geometry, 'VT', numCells - geometry.numGridCells);
   const context = new GridTestContext({ geometry });
   const handler = new Sum(Array.from({ length: numCells }, (_, i) => i), 260);
   assert.equal(context.initializeHandler(handler, {

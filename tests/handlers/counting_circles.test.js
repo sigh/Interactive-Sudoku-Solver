@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { GridTestContext, createAccumulator, assertTouched, createCellExclusions, valueMask, valueMask0 } from '../helpers/grid_test_utils.js';
+import { GridTestContext, createAccumulator, assertTouched, createCellExclusions, noExclusions, valueMask, valueMask0 } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
 const { CountingCircles } = await import('../../js/solver/handlers.js');
-
-// CountingCircles uses exclusion groups to limit values. With allUnique: false,
-// each cell gets its own exclusion group (no mutual exclusions).
-const noExclusions = (numCells) => createCellExclusions({ numCells, allUnique: false });
 
 await runTest('init restricts to valid combinations', () => {
   // 3 cells, numValues=4. Combos with sum=3: {1,2}(1+2=3), {3}(3).

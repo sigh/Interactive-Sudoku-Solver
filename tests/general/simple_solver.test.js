@@ -5,10 +5,10 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 
 ensureGlobalEnvironment();
 
-const { SimpleSolver, Solution, TrueCandidates } = await import('../../js/sandbox/simple_solver.js' + self.VERSION_PARAM);
-const { SolverStats } = await import('../../js/sandbox/solver_stats.js' + self.VERSION_PARAM);
-const { DISPLAYED_EXAMPLES } = await import('../../data/example_puzzles.js' + self.VERSION_PARAM);
-const { SudokuConstraint } = await import('../../js/sudoku_constraint.js' + self.VERSION_PARAM);
+const { SimpleSolver, Solution, TrueCandidates } = await import('../../js/sandbox/simple_solver.js');
+const { SolverStats } = await import('../../js/sandbox/solver_stats.js');
+const { DISPLAYED_EXAMPLES } = await import('../../data/example_puzzles.js');
+const { SudokuConstraint } = await import('../../js/sudoku_constraint.js');
 
 // Get puzzles by name from the examples
 const getPuzzle = (name) => DISPLAYED_EXAMPLES.find(p => p.name === name);

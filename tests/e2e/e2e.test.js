@@ -5,12 +5,12 @@ import { runTest, logSuiteComplete, logInfo } from '../helpers/test_runner.js';
 
 ensureGlobalEnvironment();
 
-const { SimpleSolver } = await import('../../js/sandbox/simple_solver.js' + self.VERSION_PARAM);
-const { SolverStats } = await import('../../js/sandbox/solver_stats.js' + self.VERSION_PARAM);
-const { resolvePuzzleConfig } = await import('../../data/example_puzzles.js' + self.VERSION_PARAM);
-const { extractConstraintTypes } = await import('../../js/debug/extract_constraint_types.js' + self.VERSION_PARAM);
+const { SimpleSolver } = await import('../../js/sandbox/simple_solver.js');
+const { SolverStats } = await import('../../js/sandbox/solver_stats.js');
+const { resolvePuzzleConfig } = await import('../../data/example_puzzles.js');
+const { extractConstraintTypes } = await import('../../js/debug/extract_constraint_types.js');
 
-const { solveCollections, layoutCases } = await import('./e2e_puzzles.js' + self.VERSION_PARAM);
+const { solveCollections, layoutCases } = await import('./e2e_puzzles.js');
 
 const loadInput = async (puzzle) => {
   if (puzzle.input.startsWith('/')) {

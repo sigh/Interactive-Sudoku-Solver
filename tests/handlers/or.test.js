@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
-import { GridTestContext, createAccumulator, assertTouched, valueMask, initTypedHandler, createCellExclusions } from '../helpers/grid_test_utils.js';
+import { GridTestContext, addVarCells, createAccumulator, assertTouched, valueMask, initTypedHandler, createCellExclusions } from '../helpers/grid_test_utils.js';
 
 ensureGlobalEnvironment();
 
@@ -94,9 +94,7 @@ await runTest('init prunes infeasible handlers', () => {
 // Helper: create a context with a geometry that has var cells.
 function contextWithVarCells({ gridSize, numValues, varCellCount }) {
   const context = new GridTestContext({ gridSize, numValues });
-  context.geometry.addVarCellsForConstraints([
-    { getVarCellGroups: () => [{ prefix: 'VX', count: varCellCount }] },
-  ]);
+  addVarCells(context.geometry, 'VX', varCellCount);
   return context;
 }
 

@@ -268,6 +268,18 @@ export const createCellExclusions = ({ allUnique = true, numCells = DEFAULT_NUM_
   return exclusions;
 };
 
+export const uniqueExclusions = (numCells) =>
+  createCellExclusions({ allUnique: true, numCells });
+
+export const noExclusions = (numCells) =>
+  createCellExclusions({ allUnique: false, numCells });
+
+export const addVarCells = (geometry, prefix, count, columns) => {
+  const group = columns === undefined ? { prefix, count } : { prefix, count, columns };
+  geometry.addVarCellsForConstraints([{ getVarCellGroups: () => [group] }]);
+  return geometry.varCellsForGroup(prefix);
+};
+
 export const applyCandidates = (grid, assignments) => {
   for (const [cellKey, values] of Object.entries(assignments)) {
     const cellIndex = Number(cellKey);
@@ -380,16 +392,18 @@ export const wrapInOr = (context, handler, mode, options = {}) => {
 // `candidates` are applied to the fresh grid *before* initialize so the
 // baseline and wrapped runs see byte-identical starting grids.
 export const assertOrWrapEquivalent = (
-  { makeContext, makeHandler, cellExclusions, candidates, mode }) => {
+  { makeContext, makeHandler, cellExclusions, candidates, mode, requirePruning = true }) => {
   const run = (buildHandler) => {
     const context = makeContext();
     if (candidates) applyCandidates(context.grid, candidates);
+    const numSearchCells = context.geometry.totalCells();
+    const before = context.grid.slice(0, numSearchCells);
     const opts = { cellExclusions: cellExclusions?.() };
     const built = buildHandler(context, opts);
     const acc = createAccumulator();
     const ok = built.result
       ? built.handler.enforceConsistency(built.grid, acc) : false;
-    return { ...built, ok };
+    return { ...built, before, ok };
   };
 
   const base = run((context, opts) => {
@@ -401,6 +415,17 @@ export const assertOrWrapEquivalent = (
     const wrap = wrapInOr(context, makeHandler(), mode, opts);
     return { handler: wrap.orHandler, ...wrap };
   });
+
+  if (requirePruning && base.ok) {
+    let pruned = false;
+    for (let i = 0; i < base.numSearchCells; i++) {
+      if (base.grid[i] !== base.before[i]) {
+        pruned = true;
+        break;
+      }
+    }
+    assert.ok(pruned, `Or-wrap (${mode}): baseline pruned nothing (vacuous scenario)`);
+  }
 
   assert.equal(wrapped.ok, base.ok, `Or-wrap (${mode}): result mismatch`);
   if (base.ok) {

@@ -5,7 +5,7 @@ import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 
 ensureGlobalEnvironment();
 
-const { SolverStats } = await import('../../js/sandbox/solver_stats.js' + self.VERSION_PARAM);
+const { SolverStats } = await import('../../js/sandbox/solver_stats.js');
 
 await runTest('SolverStats constructor populates fields from state', () => {
   const stats = new SolverStats({

@@ -6,6 +6,7 @@ import {
   createAccumulator,
   assertTouched,
   createCellExclusions,
+  noExclusions,
   valueMask,
   valueMask0,
 } from '../helpers/grid_test_utils.js';
@@ -14,8 +15,6 @@ ensureGlobalEnvironment();
 
 const { CountDistinct } = await import('../../js/solver/handlers.js');
 const { CellGeometry } = await import('../../js/cell_geometry.js');
-
-const noExclusions = (numCells) => createCellExclusions({ numCells, allUnique: false });
 
 await runTest('control restricted to [1, numCounted] on init', () => {
   // Control = cell 0, counted = cells 1..3 (all values 1-4 available).

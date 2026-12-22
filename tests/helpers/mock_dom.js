@@ -437,6 +437,16 @@ export class FakeFormData {
   }
 }
 
+export const makeStorage = () => {
+  const data = new Map();
+  return {
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => data.set(k, String(v)),
+    removeItem: (k) => data.delete(k),
+    clear: () => data.clear(),
+  };
+};
+
 // Builds an element: h('select', { name: 'x' }, ...children). Boolean values
 // set properties (e.g. disabled), `class` sets the classes, and the rest are
 // attributes.

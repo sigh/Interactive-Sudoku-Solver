@@ -14,14 +14,14 @@ import {
 
 ensureGlobalEnvironment();
 
-const { SudokuParser } = await import('../../js/sudoku_parser.js' + self.VERSION_PARAM);
-const { SudokuConstraint } = await import('../../js/sudoku_constraint.js' + self.VERSION_PARAM);
-const { CellExclusions, HandlerSet } = await import('../../js/solver/engine.js' + self.VERSION_PARAM);
-const { RequiredValues } = await import('../../js/solver/handlers.js' + self.VERSION_PARAM);
-const { Sum } = await import('../../js/solver/sum_handler.js' + self.VERSION_PARAM);
-const { regexToNFA } = await import('../../js/nfa_builder.js' + self.VERSION_PARAM);
-const { compressNFA, NFAConstraint } = await import('../../js/solver/nfa_handler.js' + self.VERSION_PARAM);
-const { RandomIntGenerator } = await import('../../js/util.js' + self.VERSION_PARAM);
+const { SudokuParser } = await import('../../js/sudoku_parser.js');
+const { SudokuConstraint } = await import('../../js/sudoku_constraint.js');
+const { CellExclusions, HandlerSet } = await import('../../js/solver/engine.js');
+const { RequiredValues } = await import('../../js/solver/handlers.js');
+const { Sum } = await import('../../js/solver/sum_handler.js');
+const { regexToNFA } = await import('../../js/nfa_builder.js');
+const { compressNFA, NFAConstraint } = await import('../../js/solver/nfa_handler.js');
+const { RandomIntGenerator } = await import('../../js/util.js');
 
 const SUDOKU_4X4 = enumerateSudoku4x4();
 assert.equal(SUDOKU_4X4.length, 288);
@@ -285,5 +285,62 @@ await runTest('oracle propagation soundness: Sum, RequiredValues, NFAConstraint'
     }
   }
 });
+
+// =============================================================================
+// SameValues exact solutions and supports (with var cells, offsets 0 and -1)
+// =============================================================================
+
+{
+  // Enumerate assignments directly, without asking the solver which are valid.
+  const assignments = [];
+  for (let code = 0; code < 3 ** 9; code++) {
+    let remaining = code;
+    const values = Array.from({ length: 9 }, () => {
+      const value = remaining % 3 + 1;
+      remaining = Math.floor(remaining / 3);
+      return value;
+    });
+    const groups = [values.slice(0, 3), values.slice(3, 6), values.slice(6, 9)];
+    const signature = group => group.slice().sort().join(',');
+    if (!groups.every(group => signature(group) === signature(groups[0]))) continue;
+    const distinct = groups.reduce((mask, group, i) =>
+      mask | (new Set(group).size === 3 ? 1 << i : 0), 0);
+    assignments.push({ values, distinct });
+  }
+  assert.equal(assignments.length, 381);
+
+  const C = SudokuConstraint;
+  for (const offset of [0, -1]) {
+    for (let distinctGroups = 0; distinctGroups < 8; distinctGroups++) {
+      await runTest(`oracle SameValues: distinct groups ${distinctGroups}, offset ${offset}`, () => {
+        const variables = new C.Var('A', '', 9);
+        const cells = variables.cells();
+        const fixedGrid = Array.from({ length: 9 }, (_, i) =>
+          1 + ((i / 3 | 0) + i % 3) % 3 + offset);
+        const constraint = new C.Container([
+          new C.Shape('3x3', offset ? '0-2' : undefined), variables,
+          ...fixedGrid.map((v, i) => new C.Given(`R${1 + (i / 3 | 0)}C${1 + i % 3}`, v)),
+          ...[0, 1, 2].filter(i => distinctGroups & (1 << i))
+            .map(i => new C.AllDifferent(...cells.slice(i * 3, i * 3 + 3))),
+          new C.SameValues(3, ...cells),
+        ]);
+        const universe = assignments
+          .filter(a => (a.distinct & distinctGroups) === distinctGroups)
+          .map(a => [...fixedGrid, ...a.values.map(v => v + offset)]);
+        assert.equal(universe.length, distinctGroups ? 216 : 381);
+        verifySolverAgainstOracle(
+          constraint,
+          universe,
+          () => true,
+          {
+            thresholds: [1, 2, 3, 255],
+            includeVarCells: true,
+            label: `SameValues(distinctGroups=${distinctGroups}, offset=${offset})`,
+          },
+        );
+      });
+    }
+  }
+}
 
 logSuiteComplete('Small-grid oracle differential');

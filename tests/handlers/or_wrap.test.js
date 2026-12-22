@@ -2,7 +2,8 @@ import { ensureGlobalEnvironment } from '../helpers/test_env.js';
 import { runTest, logSuiteComplete } from '../helpers/test_runner.js';
 import {
   GridTestContext,
-  createCellExclusions,
+  uniqueExclusions,
+  noExclusions,
   OR_WRAP_MODES,
   assertOrWrapEquivalent,
   assertOrWrapNoStateLeak,
@@ -27,8 +28,8 @@ const { NFAConstraint, compressNFA } = await import('../../js/solver/nfa_handler
 const { ConnectedValues } = await import('../../js/solver/connected_handler.js');
 const { ChaosConstruction, ChaosArrow } = await import('../../js/solver/chaos_handler.js');
 
-const uniqueCells = (numCells) => () => createCellExclusions({ allUnique: true, numCells });
-const nonUniqueCells = (numCells) => () => createCellExclusions({ allUnique: false, numCells });
+const uniqueCells = (numCells) => () => uniqueExclusions(numCells);
+const nonUniqueCells = (numCells) => () => noExclusions(numCells);
 
 // Modes where the wrapped handler's result is the entire union, so pruning
 // must match the unwrapped handler exactly.
