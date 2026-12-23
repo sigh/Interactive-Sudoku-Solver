@@ -2569,6 +2569,7 @@ export class RequiredValues extends SudokuConstraintHandler {
     this._valueMask = 0;
     this._singleValues = 0;
     this._repeatedValues = [];
+    this._cellExclusions = null;
 
     this._valueCounts = new Map(values.map(v => [v, 0]));
     for (const v of values) {
@@ -2642,6 +2643,9 @@ export class RequiredValues extends SudokuConstraintHandler {
         return false;
       }
     }
+
+    this._cellExclusions = cells.some(
+      c => !cellExclusions.getBitSet(c).isEmpty()) ? cellExclusions : null;
 
     return true;
   }
@@ -2777,6 +2781,8 @@ export class RequiredValues extends SudokuConstraintHandler {
     }
 
     const remainingValues = valuesMask & ~fixedValues;
+    if (!remainingValues) return true;
+
     const numRemainingCells = numCells - numFixed;
     if (countOnes16bit(remainingValues) === numRemainingCells) {
       // The number of remaining cell is exactly the number of remaining values.
@@ -2790,6 +2796,11 @@ export class RequiredValues extends SudokuConstraintHandler {
           if (!(grid[cells[i]] = v & remainingValues)) return false;
         }
       }
+    }
+
+    if (this._cellExclusions) {
+      return HandlerUtil.enforceRequiredValueExclusions(
+        grid, cells, remainingValues, this._cellExclusions, pQueue);
     }
 
     return true;

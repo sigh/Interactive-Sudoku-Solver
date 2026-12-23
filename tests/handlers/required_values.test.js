@@ -557,4 +557,156 @@ await runTest('RequiredValues saturation: exhaustive soundness over 4 cells x 3 
   }
 });
 
+// ===========================================================================
+// Tests – Dynamic peer exclusions
+// ===========================================================================
+
+await runTest('RequiredValues peer exclusions: removes value from common peers of narrowing subset', () => {
+  const cellExclusions = createSudoku9x9CellExclusions();
+  const cells = ['R1C1', 'R1C2', 'R2C1', 'R2C2'].map(cellId);
+  const context = new GridTestContext();
+  const handler = new RequiredValues(cells, [1, 2], /* strict */ false);
+  assert.equal(context.initializeHandler(handler, { cellExclusions }), true);
+
+  // Narrow value 1 to R1C1 and R1C2 (Row 1); leave 2 across all 4 cells.
+  const grid = context.grid;
+  grid[cellId('R2C1')] &= ~valueMask(1);
+  grid[cellId('R2C2')] &= ~valueMask(1);
+  // Restore 1 in R1C4 (outside Box 1, in Row 1) — it still has 1 after init
+  // because R2C1/R2C2 didn't exclude R1C4.
+  assert.ok(grid[cellId('R1C4')] & valueMask(1));
+
+  const acc = createAccumulator();
+  assert.equal(handler.enforceConsistency(grid, acc), true);
+
+  // R1C4..R1C9 should lose candidate 1 and be queued; R3C3 (box peer) already
+  // lost 1 during initialize.
+  for (let c = 4; c <= 9; c++) {
+    const peer = cellId(`R1C${c}`);
+    assert.equal(grid[peer] & valueMask(1), 0, `R1C${c} should lose 1`);
+    assert.ok(acc.touched.has(peer), `R1C${c} should be queued`);
+  }
+  // Value 2 still spans both rows so R1C4 keeps 2.
+  assert.ok(grid[cellId('R1C4')] & valueMask(2));
+});
+
+await runTest('RequiredValues peer exclusions: handles >=3-cell proper subset and conflict', () => {
+  const cellExclusions = createSudoku9x9CellExclusions();
+  const cells = ['R1C1', 'R1C2', 'R2C1', 'R4C4', 'R5C5'].map(cellId);
+  const context = new GridTestContext();
+  const handler = new RequiredValues(cells, [3], /* strict */ false);
+  assert.equal(context.initializeHandler(handler, { cellExclusions }), true);
+
+  // Narrow 3 to the 3 Box-1 cells {R1C1, R1C2, R2C1}.
+  const grid = context.grid;
+  grid[cellId('R4C4')] &= ~valueMask(3);
+  grid[cellId('R5C5')] &= ~valueMask(3);
+
+  const acc = createAccumulator();
+  assert.equal(handler.enforceConsistency(grid, acc), true);
+
+  const boxPeers = ['R1C3', 'R2C2', 'R2C3', 'R3C1', 'R3C2', 'R3C3'].map(cellId);
+  for (const peer of boxPeers) {
+    assert.equal(grid[peer] & valueMask(3), 0, `box peer ${peer} should lose 3`);
+    assert.ok(acc.touched.has(peer), `box peer ${peer} should be queued`);
+  }
+  // R1C4 only sees R1C1 and R1C2 (not R2C1), so it keeps 3.
+  assert.ok(grid[cellId('R1C4')] & valueMask(3));
+
+  // If a common peer only had candidate 3, enforcement must fail.
+  grid[cellId('R3C3')] = valueMask(3);
+  assert.equal(handler.enforceConsistency(grid, createAccumulator()), false);
+});
+
+await runTest('RequiredValues peer exclusions: prunes common peers for unfixed repeated values', () => {
+  const cellExclusions = createSudoku9x9CellExclusions();
+  // R1C4 and R2C1 do not see each other, so two 5s fit; R1C2 and R1C3 see all
+  // three of {R1C1, R1C4, R2C1}.
+  const cells = ['R1C1', 'R1C4', 'R2C1', 'R9C9'].map(cellId);
+  const context = new GridTestContext();
+  const handler = new RequiredValues(cells, [5, 5], /* strict */ true);
+  assert.equal(context.initializeHandler(handler, { cellExclusions }), true);
+
+  const grid = context.grid;
+  grid[cellId('R9C9')] &= ~valueMask(5);
+
+  const acc = createAccumulator();
+  assert.equal(handler.enforceConsistency(grid, acc), true);
+  for (const id of ['R1C2', 'R1C3']) {
+    const peer = cellId(id);
+    assert.equal(grid[peer] & valueMask(5), 0, `${id} should lose 5`);
+    assert.ok(acc.touched.has(peer), `${id} should be queued`);
+  }
+});
+
+await runTest('RequiredValues peer exclusions: exhaustive soundness with external peer', () => {
+  // Cells 0..3 belong to RequiredValues; cell 4 is a peer of cells 0 and 1.
+  // Exclusions: (0, 1), (0, 4), (1, 4).
+  const nonEmptyMasks = [1, 2, 3, 4, 5, 6, 7]; // subsets of {1, 2, 3}
+  const cases = [
+    { values: [1, 2], strict: false },
+    { values: [1, 2], strict: true },
+    { values: [1, 1], strict: true },
+    { values: [1, 1, 2], strict: false },
+  ];
+
+  const satisfies = (a, values, strict) => {
+    // Peer exclusions: cell 0 != cell 1, cell 0 != cell 4, cell 1 != cell 4.
+    if (a[0] === a[1] || a[0] === a[4] || a[1] === a[4]) return false;
+    const req = new Map();
+    for (const v of values) req.set(v, (req.get(v) || 0) + 1);
+    const got = new Map();
+    for (let i = 0; i < 4; i++) got.set(a[i], (got.get(a[i]) || 0) + 1);
+    for (const [v, c] of req) {
+      const actual = got.get(v) || 0;
+      if (strict ? actual !== c : actual < c) return false;
+    }
+    return true;
+  };
+
+  for (const { values, strict } of cases) {
+    const context = new GridTestContext({ gridSize: [1, 5], numValues: 5 });
+    const cellExclusions = createCellExclusions({ allUnique: false, numCells: 5 });
+    cellExclusions.addMutualExclusion(0, 1);
+    cellExclusions.addMutualExclusion(0, 4);
+    cellExclusions.addMutualExclusion(1, 4);
+
+    const handler = new RequiredValues([0, 1, 2, 3], values, strict);
+    assert.equal(context.initializeHandler(handler, { cellExclusions }), true);
+
+    for (const m0 of nonEmptyMasks) {
+      for (const m1 of nonEmptyMasks) {
+        for (const m2 of nonEmptyMasks) {
+          for (const m3 of nonEmptyMasks) {
+            const m4 = 7; // {1, 2, 3}
+            const validBefore = [];
+            for (let x0 = 1; x0 <= 3; x0++) if (m0 & (1 << (x0 - 1)))
+              for (let x1 = 1; x1 <= 3; x1++) if (m1 & (1 << (x1 - 1)))
+                for (let x2 = 1; x2 <= 3; x2++) if (m2 & (1 << (x2 - 1)))
+                  for (let x3 = 1; x3 <= 3; x3++) if (m3 & (1 << (x3 - 1)))
+                    for (let x4 = 1; x4 <= 3; x4++) if (m4 & (1 << (x4 - 1))) {
+                      const a = [x0, x1, x2, x3, x4];
+                      if (satisfies(a, values, strict)) validBefore.push(a);
+                    }
+
+            const grid = new Uint16Array([m0, m1, m2, m3, m4]);
+            const ok = handler.enforceConsistency(grid, createAccumulator());
+            if (!ok) {
+              assert.equal(validBefore.length, 0,
+                `pruned valid assignment for values=${values} strict=${strict}`);
+            } else {
+              for (const a of validBefore) {
+                for (let i = 0; i < 5; i++) {
+                  assert.ok(grid[i] & (1 << (a[i] - 1)),
+                    `removed valid assignment [${a}] at cell ${i}`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
 logSuiteComplete('required_values.test.js');
