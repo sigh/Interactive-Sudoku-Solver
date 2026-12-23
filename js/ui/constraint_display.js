@@ -37,110 +37,246 @@ const constraintDisplayOrder = () => [
   OutsideClue,
 ];
 
-const makeSquarePattern = (id, color) => {
-  const pattern = createSvgElement('pattern');
-  pattern.id = id;
-  const squareSize = DisplayItem.CELL_SIZE / 10;
-  pattern.setAttribute('width', squareSize * 2);
-  pattern.setAttribute('height', squareSize * 2);
-  pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-
-  const rect = createSvgElement('rect');
-  rect.setAttribute('width', squareSize);
-  rect.setAttribute('height', squareSize);
-  rect.setAttribute('x', squareSize / 2);
-  rect.setAttribute('y', squareSize / 2);
-  rect.setAttribute('fill', color);
-  pattern.appendChild(rect);
-
-  return pattern;
-};
-
-const makeHorizontalLinePattern = (id, color) => {
-  const pattern = createSvgElement('pattern');
-  pattern.id = id;
-  const lineSpacing = DisplayItem.CELL_SIZE / 10;
-  pattern.setAttribute('width', lineSpacing);
-  pattern.setAttribute('height', lineSpacing);
-  pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-
-  const line = createSvgElement('line');
-  line.setAttribute('x1', '0');
-  line.setAttribute('y1', '0');
-  line.setAttribute('x2', lineSpacing);
-  line.setAttribute('y2', '0');
-  line.setAttribute('style', `stroke:${color}; stroke-width:${lineSpacing}`);
-  pattern.appendChild(line);
-
-  return pattern;
-};
-
-const makeDiagonalPattern = (id, color) => {
-  const pattern = createSvgElement('pattern');
-  pattern.id = id;
-  const hatchWidth = '10';
-  pattern.setAttribute('width', hatchWidth);
-  pattern.setAttribute('height', hatchWidth);
-  pattern.setAttribute('patternTransform', 'rotate(45 0 0)');
-  pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-
-  const line = createSvgElement('line');
-  line.setAttribute('x1', '0');
-  line.setAttribute('y1', '0');
-  line.setAttribute('x2', '0');
-  line.setAttribute('y2', '10');
-  line.setAttribute('style', `stroke:${color}; stroke-width:${hatchWidth}`);
-  pattern.appendChild(line);
-
-  return pattern;
-};
-
-const makeCheckeredPattern = (id, color) => {
-  const pattern = createSvgElement('pattern');
-  pattern.id = id;
-  const hatchWidth = DisplayItem.CELL_SIZE / 5;
-  pattern.setAttribute('width', hatchWidth * 2);
-  pattern.setAttribute('height', hatchWidth * 2);
-  pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-
-  let rect = createSvgElement('rect');
-  rect.setAttribute('width', hatchWidth);
-  rect.setAttribute('height', hatchWidth);
-  rect.setAttribute('x', 0);
-  rect.setAttribute('y', 0);
-  rect.setAttribute('fill', color);
-  pattern.appendChild(rect);
-
-  rect = createSvgElement('rect');
-  rect.setAttribute('width', hatchWidth);
-  rect.setAttribute('height', hatchWidth);
-  rect.setAttribute('x', hatchWidth);
-  rect.setAttribute('y', hatchWidth);
-  rect.setAttribute('fill', color);
-  pattern.appendChild(rect);
-
-  return pattern;
-};
-
-const makeSvgPattern = (patternId, pattern, color) => {
-  switch (pattern) {
-    case ShadedRegionOptions.SQUARE_PATTERN:
-      return makeSquarePattern(patternId, color);
-    case ShadedRegionOptions.DIAGONAL_PATTERN:
-      return makeDiagonalPattern(patternId, color);
-    case ShadedRegionOptions.CHECKERED_PATTERN:
-      return makeCheckeredPattern(patternId, color);
-    case ShadedRegionOptions.HORIZONTAL_LINE_PATTERN:
-      return makeHorizontalLinePattern(patternId, color);
-    default:
-      throw new Error(`Unknown pattern: ${pattern}`);
+class SvgPattern {
+  static make(patternId, pattern, color) {
+    switch (pattern) {
+      case ShadedRegionOptions.SQUARE_PATTERN:
+        return SvgPattern.makeSquare(patternId, color);
+      case ShadedRegionOptions.DIAGONAL_PATTERN:
+        return SvgPattern._makeDiagonal(patternId, color);
+      case ShadedRegionOptions.CHECKERED_PATTERN:
+        return SvgPattern._makeCheckered(patternId, color);
+      case ShadedRegionOptions.HORIZONTAL_LINE_PATTERN:
+        return SvgPattern._makeHorizontalLine(patternId, color);
+      default:
+        throw new Error(`Unknown pattern: ${pattern}`);
+    }
   }
-};
+
+  static makeSquare(id, color) {
+    const pattern = createSvgElement('pattern');
+    pattern.id = id;
+    const squareSize = DisplayItem.CELL_SIZE / 10;
+    pattern.setAttribute('width', squareSize * 2);
+    pattern.setAttribute('height', squareSize * 2);
+    pattern.setAttribute('patternUnits', 'userSpaceOnUse');
+
+    const rect = createSvgElement('rect');
+    rect.setAttribute('width', squareSize);
+    rect.setAttribute('height', squareSize);
+    rect.setAttribute('x', squareSize / 2);
+    rect.setAttribute('y', squareSize / 2);
+    rect.setAttribute('fill', color);
+    pattern.appendChild(rect);
+
+    return pattern;
+  }
+
+  static _makeHorizontalLine(id, color) {
+    const pattern = createSvgElement('pattern');
+    pattern.id = id;
+    const lineSpacing = DisplayItem.CELL_SIZE / 10;
+    pattern.setAttribute('width', lineSpacing);
+    pattern.setAttribute('height', lineSpacing);
+    pattern.setAttribute('patternUnits', 'userSpaceOnUse');
+
+    const line = createSvgElement('line');
+    line.setAttribute('x1', '0');
+    line.setAttribute('y1', '0');
+    line.setAttribute('x2', lineSpacing);
+    line.setAttribute('y2', '0');
+    line.setAttribute('style', `stroke:${color}; stroke-width:${lineSpacing}`);
+    pattern.appendChild(line);
+
+    return pattern;
+  }
+
+  static _makeDiagonal(id, color) {
+    const pattern = createSvgElement('pattern');
+    pattern.id = id;
+    const hatchWidth = '10';
+    pattern.setAttribute('width', hatchWidth);
+    pattern.setAttribute('height', hatchWidth);
+    pattern.setAttribute('patternTransform', 'rotate(45 0 0)');
+    pattern.setAttribute('patternUnits', 'userSpaceOnUse');
+
+    const line = createSvgElement('line');
+    line.setAttribute('x1', '0');
+    line.setAttribute('y1', '0');
+    line.setAttribute('x2', '0');
+    line.setAttribute('y2', '10');
+    line.setAttribute('style', `stroke:${color}; stroke-width:${hatchWidth}`);
+    pattern.appendChild(line);
+
+    return pattern;
+  }
+
+  static _makeCheckered(id, color) {
+    const pattern = createSvgElement('pattern');
+    pattern.id = id;
+    const hatchWidth = DisplayItem.CELL_SIZE / 5;
+    pattern.setAttribute('width', hatchWidth * 2);
+    pattern.setAttribute('height', hatchWidth * 2);
+    pattern.setAttribute('patternUnits', 'userSpaceOnUse');
+
+    let rect = createSvgElement('rect');
+    rect.setAttribute('width', hatchWidth);
+    rect.setAttribute('height', hatchWidth);
+    rect.setAttribute('x', 0);
+    rect.setAttribute('y', 0);
+    rect.setAttribute('fill', color);
+    pattern.appendChild(rect);
+
+    rect = createSvgElement('rect');
+    rect.setAttribute('width', hatchWidth);
+    rect.setAttribute('height', hatchWidth);
+    rect.setAttribute('x', hatchWidth);
+    rect.setAttribute('y', hatchWidth);
+    rect.setAttribute('fill', color);
+    pattern.appendChild(rect);
+
+    return pattern;
+  }
+}
+
+class ConstraintLine {
+  static _DIAMOND_SIZE = 20;
+
+  static make(points, options) {
+    const len = points.length;
+    if (len < 1) return createSvgElement('g');
+
+    if (options.constructor !== LineOptions) {
+      options = new LineOptions(options);
+    }
+    const circleRadius = options.circleRadius ?? BaseConstraintDisplayItem.CIRCLE_RADIUS;
+
+    const g = createSvgElement('g');
+    g.setAttribute('stroke', options.color);
+    g.setAttribute('fill', options.color);
+    g.setAttribute('stroke-width', options.width);
+    g.setAttribute('stroke-linecap', 'round');
+
+    // Default start and end markers to nodeMarker if not provided.
+    let { startMarker, endMarker, nodeMarker } = options;
+    if (nodeMarker) {
+      startMarker ||= nodeMarker;
+      endMarker ||= nodeMarker;
+    }
+
+    // Add the markers.
+    if (startMarker) {
+      const marker = ConstraintLine._makeMarker(startMarker, points[0], circleRadius);
+      if (options.startMarkerDashed) marker.setAttribute('stroke-dasharray', '3 6');
+      g.append(marker);
+    }
+    if (endMarker) {
+      g.append(ConstraintLine._makeMarker(endMarker, points[len - 1], circleRadius));
+    }
+    if (nodeMarker) {
+      for (let i = 1; i < len - 1; i++) {
+        g.append(ConstraintLine._makeMarker(nodeMarker, points[i], circleRadius));
+      }
+    }
+    if (options.midMarker) {
+      // For even-length lines the middle is between the two central points.
+      const [p0, p1] = [points[(len - 1) >> 1], points[len >> 1]];
+      const circle = svgCircle(
+        [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2], circleRadius / 2);
+      circle.setAttribute('stroke-width', 0);
+      g.append(circle);
+    }
+
+    // Trim endpoints back to empty end circles before drawing the path.
+    const pathPoints = points.map(p => p.slice());
+    if (len > 1) {
+      if (startMarker === LineOptions.EMPTY_CIRCLE_MARKER) {
+        ConstraintLine._removeCircleFromPath(pathPoints[0], points[1], circleRadius);
+      }
+      if (endMarker === LineOptions.EMPTY_CIRCLE_MARKER) {
+        ConstraintLine._removeCircleFromPath(pathPoints[len - 1], points[len - 2], circleRadius);
+      }
+    }
+
+    // Make and style the path.
+    const path = svgPolyline(pathPoints);
+    if (options.arrow) {
+      path.setAttribute('marker-end', `url(#${options.arrowheadId ?? 'arrowhead'})`);
+    }
+    if (options.dashed) {
+      const pattern = options.dashed === true ? '0.5 2' : options.dashed;
+      const parts = pattern.split(' ').map(s => parseFloat(s) * options.width);
+      path.setAttribute('stroke-dasharray', parts.join(' '));
+    }
+    g.append(path);
+
+    return g;
+  }
+
+  static _makeMarker(marker, point, circleRadius) {
+    switch (marker) {
+      case LineOptions.EMPTY_CIRCLE_MARKER:
+        {
+          const circle = svgCircle(point, circleRadius);
+          circle.setAttribute('fill', 'transparent');
+          return circle;
+        }
+      case LineOptions.FULL_CIRCLE_MARKER:
+        {
+          const circle = svgCircle(point, circleRadius);
+          circle.setAttribute('stroke-width', 0);
+          return circle;
+        }
+      case LineOptions.SMALL_EMPTY_CIRCLE_MARKER:
+        {
+          const circle = svgCircle(point, LineOptions.THIN_LINE_WIDTH * 2);
+          circle.setAttribute('fill', 'transparent');
+          circle.setAttribute('stroke-width', 1);
+          return circle;
+        }
+      case LineOptions.SMALL_FULL_CIRCLE_MARKER:
+        {
+          return svgCircle(point, LineOptions.THIN_LINE_WIDTH);
+        }
+      case LineOptions.DIAMOND_MARKER:
+        {
+          const diamond = ConstraintLine._makeDiamond(point);
+          diamond.setAttribute('stroke-width', 0);
+          return diamond;
+        }
+      default:
+        throw new Error(`Unknown marker: ${marker}`);
+    }
+  }
+
+  static _makeDiamond([x, y]) {
+    const diamond = createSvgElement('path');
+    const size = ConstraintLine._DIAMOND_SIZE;
+    const parts = [
+      'M', x, y - size,
+      'L', x + size, y,
+      'L', x, y + size,
+      'L', x - size, y,
+      'Z',
+    ];
+    diamond.setAttribute('d', parts.join(' '));
+    return diamond;
+  }
+
+  static _removeCircleFromPath(p0, p1, circleRadius) {
+    const [dx, dy] = [p1[0] - p0[0], p1[1] - p0[1]];
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d === 0) return;
+    const frac = circleRadius / d;
+    p0[0] += dx * frac;
+    p0[1] += dy * frac;
+  }
+}
 
 class BaseConstraintDisplayItem extends DisplayItem {
   static IS_LAYOUT = false;
   static IS_DIMMABLE = false;
-  _CIRCLE_RADIUS = 20;
+  static CIRCLE_RADIUS = 20;
 
   constructor(svg, cellPositioner) {
     super(svg, cellPositioner);
@@ -178,143 +314,6 @@ class BaseConstraintDisplayItem extends DisplayItem {
   removeItem(item) {
     item.parentNode?.removeChild(item);
   }
-
-  _removeCircleFromPath(p0, p1) {
-    const [dx, dy] = [p1[0] - p0[0], p1[1] - p0[1]];
-    const d = Math.sqrt(dx * dx + dy * dy);
-    if (d === 0) return;
-    const frac = this._CIRCLE_RADIUS / d;
-    p0[0] += dx * frac;
-    p0[1] += dy * frac;
-  }
-
-  _DIAMOND_SIZE = 20;
-
-  _makeDiamondAtPoint([x, y]) {
-    let diamond = createSvgElement('path');
-    let size = this._DIAMOND_SIZE;
-    let parts = [
-      'M', x, y - size,
-      'L', x + size, y,
-      'L', x, y + size,
-      'L', x - size, y,
-      'Z'
-    ];
-    diamond.setAttribute('d', parts.join(' '));
-
-    return diamond;
-  }
-
-  _makeConstraintLineMarker(marker, point) {
-    switch (marker) {
-      case LineOptions.EMPTY_CIRCLE_MARKER:
-        {
-          const circle = svgCircle(point, this._CIRCLE_RADIUS);
-          circle.setAttribute('fill', 'transparent');
-          return circle;
-        }
-      case LineOptions.FULL_CIRCLE_MARKER:
-        {
-          const circle = svgCircle(point, this._CIRCLE_RADIUS);
-          circle.setAttribute('stroke-width', 0);
-          return circle;
-        }
-      case LineOptions.SMALL_EMPTY_CIRCLE_MARKER:
-        {
-          const circle = svgCircle(point, LineOptions.THIN_LINE_WIDTH * 2);
-          circle.setAttribute('fill', 'transparent');
-          circle.setAttribute('stroke-width', 1);
-          return circle;
-        }
-      case LineOptions.SMALL_FULL_CIRCLE_MARKER:
-        {
-          return svgCircle(point, LineOptions.THIN_LINE_WIDTH);
-        }
-      case LineOptions.DIAMOND_MARKER:
-        {
-          const diamond = this._makeDiamondAtPoint(point);
-          diamond.setAttribute('stroke-width', 0);
-          return diamond;
-        }
-      default:
-        throw new Error(`Unknown marker: ${marker}`);
-    }
-  }
-
-  _makeConstraintLine(cells, options) {
-    return this._makeConstraintLineFromPoints(
-      cells.map(c => this.cellIdCenter(c)), options);
-  }
-
-  _makeConstraintLineFromPoints(points, options) {
-    const len = points.length;
-    if (len < 1) return createSvgElement('g');
-
-    if (options.constructor !== LineOptions) {
-      options = new LineOptions(options);
-    }
-    const g = createSvgElement('g');
-    g.setAttribute('stroke', options.color);
-    g.setAttribute('fill', options.color);
-    g.setAttribute('stroke-width', options.width);
-    g.setAttribute('stroke-linecap', 'round');
-
-    // Default start and end markers to nodeMarker if not provided.
-    let { startMarker, endMarker, nodeMarker } = options;
-    if (nodeMarker) {
-      startMarker ||= nodeMarker;
-      endMarker ||= nodeMarker;
-    }
-
-    // Add the markers.
-    if (startMarker) {
-      const marker = this._makeConstraintLineMarker(startMarker, points[0]);
-      if (options.startMarkerDashed) marker.setAttribute('stroke-dasharray', '3 6');
-      g.append(marker);
-    }
-    if (endMarker) {
-      g.append(this._makeConstraintLineMarker(endMarker, points[len - 1]));
-    }
-    if (nodeMarker) {
-      for (let i = 1; i < len - 1; i++) {
-        g.append(this._makeConstraintLineMarker(nodeMarker, points[i]));
-      }
-    }
-    if (options.midMarker) {
-      // For even-length lines the middle is between the two central points.
-      const [p0, p1] = [points[(len - 1) >> 1], points[len >> 1]];
-      const circle = svgCircle(
-        [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2], this._CIRCLE_RADIUS / 2);
-      circle.setAttribute('stroke-width', 0);
-      g.append(circle);
-    }
-
-    // Trim endpoints back to empty end circles before drawing the path.
-    const pathPoints = points.map(p => p.slice());
-    if (len > 1) {
-      if (startMarker === LineOptions.EMPTY_CIRCLE_MARKER) {
-        this._removeCircleFromPath(pathPoints[0], points[1]);
-      }
-      if (endMarker === LineOptions.EMPTY_CIRCLE_MARKER) {
-        this._removeCircleFromPath(pathPoints[len - 1], points[len - 2]);
-      }
-    }
-
-    // Make and style the path.
-    const path = svgPolyline(pathPoints);
-    if (options.arrow) {
-      path.setAttribute('marker-end', `url(#${options.arrowheadId ?? 'arrowhead'})`);
-    }
-    if (options.dashed) {
-      const pattern = options.dashed === true ? '0.5 2' : options.dashed;
-      const parts = pattern.split(' ').map(s => parseFloat(s) * options.width);
-      path.setAttribute('stroke-dasharray', parts.join(' '));
-    }
-    g.append(path);
-
-    return g;
-  }
-
 }
 
 class Jigsaw extends BaseConstraintDisplayItem {
@@ -433,7 +432,7 @@ class Indexing extends BaseConstraintDisplayItem {
 
   _makePattern(g, indexType) {
     const patternId = 'indexing-' + this._nextPatternId++;
-    g.appendChild(makeSquarePattern(
+    g.appendChild(SvgPattern.makeSquare(
       patternId,
       indexType === SudokuConstraint.Indexing.ROW_INDEXING ?
         this._INDEXING_ROW_COLOR : this._INDEXING_COL_COLOR));
@@ -463,7 +462,7 @@ class GenericLine extends BaseConstraintDisplayItem {
       cells.push(cells[0]);
     }
 
-    return this._makeConstraintLine(cells, options);
+    return ConstraintLine.make(cells.map(c => this.cellIdCenter(c)), options);
   }
 }
 
@@ -473,7 +472,7 @@ export class Chaos extends BaseConstraintDisplayItem {
   static IS_DIMMABLE = true;
   static COLOR = 'rgb(140, 70, 220)';
   static SHORT_ARROW_LENGTH = DisplayItem.CELL_SIZE * 0.45;
-  _CIRCLE_RADIUS = 16;
+  static CIRCLE_RADIUS = 16;
 
   drawItem(constraint, options) {
     const item = this._makeItem(constraint, options);
@@ -508,7 +507,7 @@ export class Chaos extends BaseConstraintDisplayItem {
   }
 
   _makeCircle(point, dashed = false) {
-    const circle = svgCircle(point, this._CIRCLE_RADIUS);
+    const circle = svgCircle(point, this.constructor.CIRCLE_RADIUS);
     circle.setAttribute('fill', 'transparent');
     circle.setAttribute('stroke', this.constructor.COLOR);
     circle.setAttribute('stroke-width', String(LineOptions.THIN_LINE_WIDTH));
@@ -563,10 +562,11 @@ export class Chaos extends BaseConstraintDisplayItem {
       startMarker: LineOptions.EMPTY_CIRCLE_MARKER,
       startMarkerDashed,
       width: LineOptions.THIN_LINE_WIDTH,
+      circleRadius: this.constructor.CIRCLE_RADIUS,
     };
     const direction = this._straightArmDirection(points);
     if (!direction || !this._reachesGridEdge(lastCellIndex, direction)) {
-      return this._makeConstraintLineFromPoints(points, { ...lineOptions, dashed: true });
+      return ConstraintLine.make(points, { ...lineOptions, dashed: true });
     }
 
     const start = points[0];
@@ -574,7 +574,7 @@ export class Chaos extends BaseConstraintDisplayItem {
       start[0] + direction[0] * this.constructor.SHORT_ARROW_LENGTH,
       start[1] + direction[1] * this.constructor.SHORT_ARROW_LENGTH,
     ];
-    return this._makeConstraintLineFromPoints([start, end], lineOptions);
+    return ConstraintLine.make([start, end], lineOptions);
   }
 
   _appendBorderedRegion(g, constraint) {
@@ -668,11 +668,11 @@ export class CustomLine extends GenericLine {
 
     let elem;
     if (groups.length === 1) {
-      elem = this._makeConstraintLine(groups[0], lineOptions);
+      elem = ConstraintLine.make(groups[0].map(c => this.cellIdCenter(c)), lineOptions);
     } else {
       elem = createSvgElement('g');
       for (const group of groups) {
-        elem.append(this._makeConstraintLine(group, lineOptions));
+        elem.append(ConstraintLine.make(group.map(c => this.cellIdCenter(c)), lineOptions));
       }
     }
 
@@ -702,7 +702,7 @@ class PillArrow extends GenericLine {
     const cells = constraint.cells;
     const pillSize = constraint.pillSize;
 
-    const pillWidth = this._CIRCLE_RADIUS * 2;
+    const pillWidth = this.constructor.CIRCLE_RADIUS * 2;
 
     // Create with default line options.
     const options = new LineOptions();
@@ -865,7 +865,7 @@ class ShadedRegion extends BaseConstraintDisplayItem {
       cells, label, options?.pattern, colorOverride);
 
     if (options?.lineConfig) {
-      const line = this._makeConstraintLine(cells, options.lineConfig);
+      const line = ConstraintLine.make(cells.map(c => this.cellIdCenter(c)), options.lineConfig);
       region.append(line);
     }
 
@@ -885,7 +885,7 @@ class ShadedRegion extends BaseConstraintDisplayItem {
     let patternId = null;
     if (pattern) {
       patternId = 'shaded-region-' + this._unusedPatternId++;
-      region.appendChild(makeSvgPattern(patternId, pattern, color));
+      region.appendChild(SvgPattern.make(patternId, pattern, color));
     }
 
     for (const cell of cellIndexes) {
@@ -968,7 +968,7 @@ class CountingCircles extends BaseConstraintDisplayItem {
 
     for (const cellId of cells) {
       const point = this.cellIdCenter(cellId);
-      const circle = svgCircle(point, this._CIRCLE_RADIUS);
+      const circle = svgCircle(point, this.constructor.CIRCLE_RADIUS);
       circle.setAttribute('stroke', color);
       circle.setAttribute('fill', 'transparent');
       circle.setAttribute('stroke-width', 2);
@@ -1225,7 +1225,7 @@ class BorderedRegion extends BaseConstraintDisplayItem {
     let patternId = null;
     if (options.pattern) {
       patternId = 'bordered-region-' + this._unusedPatternId++;
-      g.appendChild(makeSvgPattern(patternId, options.pattern, color));
+      g.appendChild(SvgPattern.make(patternId, options.pattern, color));
     }
     const fill = patternId ? `url(#${patternId})` : color;
 
@@ -1258,7 +1258,7 @@ class BorderedRegion extends BaseConstraintDisplayItem {
 
     if (options.markFirstCell) {
       const firstCell = groups[0][0];
-      const circle = svgCircle(this.cellIdCenter(firstCell), this._CIRCLE_RADIUS);
+      const circle = svgCircle(this.cellIdCenter(firstCell), this.constructor.CIRCLE_RADIUS);
       circle.setAttribute('fill', 'transparent');
       g.append(circle);
     }
