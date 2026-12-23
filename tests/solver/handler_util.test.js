@@ -211,15 +211,37 @@ await runTest('required value exclusions handle a reused three-cell buffer', () 
   assert.equal(context.grid[8], valueMask(4));
 });
 
-await runTest('three locations in a larger list retain the whole-list exclusion path', () => {
+await runTest('required value exclusions intersect only matching locations for >=3-cell subsets', () => {
+  for (const count of [3, 4]) {
+    const context = new GridTestContext();
+    const exclusions = createCellExclusions({ allUnique: false });
+    const cells = [0, 1, 2, 3, 4];
+    for (const cell of cells) context.grid[cell] = valueMask(2, 3);
+    for (let i = 0; i < count; i++) {
+      context.grid[cells[i]] |= valueMask(1);
+      exclusions.addMutualExclusion(cells[i], 35);
+    }
+    // Cell 4 does not hold value 1 and is not mutually exclusive with 35.
+    context.grid[35] = valueMask(1, 4);
+    exclusions.getListExclusions = () => {
+      assert.fail('proper subset should not fall back to the whole-list cache');
+    };
+    const queue = createAccumulator();
+    assert.equal(HandlerUtil.enforceRequiredValueExclusions(
+      context.grid, cells, valueMask(1), exclusions, queue), true);
+    assert.equal(context.grid[35], valueMask(4));
+    assert.ok(queue.touched.has(35));
+  }
+});
+
+await runTest('required value exclusions use whole-list cache when all >3 cells match', () => {
   const context = new GridTestContext();
   const exclusions = createCellExclusions({ allUnique: false });
   const cells = [0, 1, 2, 3];
-  for (let cell = 0; cell < 3; cell++) {
+  for (const cell of cells) {
     context.grid[cell] = valueMask(1, 2);
     exclusions.addMutualExclusion(cell, 4);
   }
-  context.grid[3] = valueMask(2, 3);
   context.grid[4] = valueMask(1, 4);
   const original = exclusions.getListExclusions;
   let listCalls = 0;
@@ -231,7 +253,16 @@ await runTest('three locations in a larger list retain the whole-list exclusion 
   assert.equal(HandlerUtil.enforceRequiredValueExclusions(
     context.grid, cells, valueMask(1), exclusions, null), true);
   assert.equal(listCalls, 1);
-  assert.equal(context.grid[4], valueMask(1, 4));
+  assert.equal(context.grid[4], valueMask(4));
+});
+
+await runTest('required value exclusions fail when required value has zero locations', () => {
+  const context = new GridTestContext();
+  const exclusions = createCellExclusions({ allUnique: false });
+  const cells = [0, 1, 2, 3];
+  for (const cell of cells) context.grid[cell] = valueMask(2, 3);
+  assert.equal(HandlerUtil.enforceRequiredValueExclusions(
+    context.grid, cells, valueMask(1), exclusions, null), false);
 });
 
 // ─── exclusionGroupSumInfo ─────────────────────────────────────────

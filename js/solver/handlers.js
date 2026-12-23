@@ -478,38 +478,54 @@ export class HandlerUtil {
   }
 
   static enforceRequiredValueExclusions(grid, cells, values, cellExclusions, pQueue) {
+    const numCells = cells.length;
     while (values) {
       const value = values & -values;
       values ^= value;
 
       // Loop through and find the location of the cells that contain `value`.
-      // `pairIndex` is updated such that if there are exactly two locations
-      // it will be the index of that pair into `cellExclusions`.
+      // `pairIndex` is updated such that if there are 1 or 2 locations it
+      // holds the cell index or pair index into `cellExclusions`.
       let pairIndex = 0;
       let cellCount = 0;
-      const numCells = cells.length;
       for (let i = 0; i < numCells; i++) {
-        if (grid[cells[i]] & value) {
-          pairIndex = (pairIndex << 16) | cells[i];
+        const cell = cells[i];
+        if (grid[cell] & value) {
+          pairIndex = (pairIndex << 16) | cell;
           cellCount++;
         }
       }
 
-      // Special-case exactly three cells.
-      // Required for the sum handler which passes 3-length cells arrays which
-      // aren't static lists.
-      if (cellCount === 3 && numCells === 3) {
-        const words0 = cellExclusions.getBitSet(cells[0]).words;
-        const words1 = cellExclusions.getBitSet(cells[1]).words;
-        const words2 = cellExclusions.getBitSet(cells[2]).words;
-        for (let i = 0; i < words0.length; i++) {
-          let excluded = words0[i] & words1[i] & words2[i];
+      if (cellCount === 0) return false;
+
+      // Use cached exclusion lists for 1 cell, 2 cells, or a full (>3) list;
+      // otherwise intersect exclusion BitSets across the matching cells.
+      // (3-cell lists skip getListExclusions because Sum reuses a mutable
+      // 3-cell scratch buffer.)
+      let exclusionCells;
+      if (cellCount === 2) {
+        exclusionCells = cellExclusions.getPairExclusions(pairIndex);
+      } else if (cellCount === 1) {
+        exclusionCells = cellExclusions.getArray(pairIndex);
+      } else if (cellCount === numCells && numCells > 3) {
+        exclusionCells = cellExclusions.getListExclusions(cells);
+      } else {
+        const numWords = cellExclusions.getBitSet(cells[0]).words.length;
+        for (let w = 0; w < numWords; w++) {
+          let excluded = -1;
+          for (let i = 0; i < numCells; i++) {
+            const cell = cells[i];
+            if (grid[cell] & value) {
+              excluded &= cellExclusions.getBitSet(cell).words[w];
+              if (!excluded) break;
+            }
+          }
           while (excluded) {
             const bit = excluded & -excluded;
             excluded ^= bit;
-            const cell = BitSet.bitIndex(i, bit);
+            const cell = BitSet.bitIndex(w, bit);
             if (grid[cell] & value) {
-              if (!(grid[cell] &= ~value)) return false;
+              if (!(grid[cell] ^= value)) return false;
               if (pQueue) pQueue.addForCell(cell);
             }
           }
@@ -517,18 +533,9 @@ export class HandlerUtil {
         continue;
       }
 
-      // Lookup the exclusion cells.
-      // If there are more than 2 we use the intersection of the entire list.
-      const exclusionCells = cellCount === 2
-        ? cellExclusions.getPairExclusions(pairIndex)
-        : cellCount === 1
-          ? cellExclusions.getArray(pairIndex)
-          : cellExclusions.getListExclusions(cells);
-      if (exclusionCells && exclusionCells.length) {
-        if (!this.removeRequiredValueExclusions(
-          grid, exclusionCells, value, pQueue)) {
-          return false;
-        }
+      if (exclusionCells.length && !this.removeRequiredValueExclusions(
+        grid, exclusionCells, value, pQueue)) {
+        return false;
       }
     }
 
