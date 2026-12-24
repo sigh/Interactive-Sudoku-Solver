@@ -215,6 +215,20 @@ await runTest('ChaosCount does not shard-merge non-contiguous fixed matching reg
   assert.notEqual(regionShardParent(handler, grid, 5), regionShardParent(handler, grid, 10));
 });
 
+await runTest('ChaosCount shard-merges adjacent cells fixed during pruning', () => {
+  const context = makeChaosContext('4x4');
+  const { grid, regionCells, handler } = context;
+  const countHandler = makeShardCount(context, 0, [5, 6]);
+
+  grid[0] = valueMask(2);
+  grid[regionCells[5]] = valueMask(2);
+  grid[regionCells[6]] = valueMask(2, 3);
+
+  enforceShardCount(countHandler, context);
+  assert.equal(grid[regionCells[6]], valueMask(2));
+  assert.equal(regionShardParent(handler, grid, 5), regionShardParent(handler, grid, 6));
+});
+
 await runTest('ChaosConstruction anchor separation uses regionSize not numCols for tall grids', () => {
   // 4x3: numRows=4, numCols=3, regionSize=4, numRegions=3
   // With numCols (3) as threshold: triple [0,5,9] passes since dist(0,9)=3 >= 3, but 3 < regionSize=4

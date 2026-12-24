@@ -1507,8 +1507,6 @@ export class ChaosArrow extends SudokuConstraintHandler {
 }
 
 export class ChaosCount extends SudokuConstraintHandler {
-  static _scratchRegionCells = new Uint16Array(0);
-
   constructor(controlCell, regionCells, regionCellOffset, offset) {
     super([controlCell, ...regionCells]);
     this._controlCell = controlCell;
@@ -1534,9 +1532,6 @@ export class ChaosCount extends SudokuConstraintHandler {
     const regionCellOffset = this._regionCellOffset;
     const maxCount = Math.min(geometry.numValues + this._offset, this._regionCells.length);
     this._maxCount = maxCount;
-    if (ChaosCount._scratchRegionCells.length < this._regionCells.length) {
-      ChaosCount._scratchRegionCells = new Uint16Array(this._regionCells.length);
-    }
 
     const regionCells = this._regionCells;
     const graph = geometry.cellGraph();
@@ -1576,19 +1571,41 @@ export class ChaosCount extends SudokuConstraintHandler {
     const regionCells = this._regionCells;
     const firstRegionCell = regionCells[0];
     const firstRegionMask = grid[firstRegionCell];
-    let supportedInternalControlMask = 0;
-    let supportedFirstRegionMask = 0;
-    const supportedRegionCellMasks = ChaosCount._scratchRegionCells;
-    let regionCellSupportInitialized = false;
-    let allRegionCellsSupported = false;
-    let regionValues = firstRegionMask;
+    if (!firstRegionMask) return false;
     const numRegionCells = regionCells.length;
     const offset = this._offset;
     const maxControlCount = this._maxCount;
     const internalControlMask = toInternalMask(controlMask, offset);
+
+    // Accumulate exact match counts across all first-cell candidate regions in
+    // one pass via 5-bit saturating bit-sliced counters (counts 0..31 exact,
+    // +1 for the first cell => 1..32; sat => >= 33 > maxControlCount + 1 for
+    // grids up to 16x16).
+    let mx0 = 0, mx1 = 0, mx2 = 0, mx3 = 0, mx4 = 0, mxSat = 0;
+    let mn0 = 0, mn1 = 0, mn2 = 0, mn3 = 0, mn4 = 0, mnSat = 0;
+    for (let i = 1; i < numRegionCells; i++) {
+      const cellMask = grid[regionCells[i]];
+      const m = cellMask & firstRegionMask;
+      if (!m) continue;
+      let c = mx0 & m; mx0 ^= m;
+      let s = mx1 & c; mx1 ^= c; c = s;
+      s = mx2 & c; mx2 ^= c; c = s;
+      s = mx3 & c; mx3 ^= c; c = s;
+      s = mx4 & c; mx4 ^= c;
+      mxSat |= s;
+      if (!(cellMask & (cellMask - 1))) {
+        let mc = mn0 & m; mn0 ^= m;
+        let ms = mn1 & mc; mn1 ^= mc; mc = ms;
+        ms = mn2 & mc; mn2 ^= mc; mc = ms;
+        ms = mn3 & mc; mn3 ^= mc; mc = ms;
+        ms = mn4 & mc; mn4 ^= mc;
+        mnSat |= ms;
+      }
+    }
+
     // Union of the regions a neighbour is already fixed to (singleton masks), so
     // the per-region connectivity check below is a single bit test.
-    let fixedNeighborMask = regionValues;
+    let fixedNeighborMask = firstRegionMask;
     if (this._firstCellEnclosed) {
       fixedNeighborMask = 0;
       const firstCellNeighbors = this._firstCellNeighbors;
@@ -1598,25 +1615,39 @@ export class ChaosCount extends SudokuConstraintHandler {
       }
     }
 
+    let supportedInternalControlMask = 0;
+    let supportedFirstRegionMask = 0;
+    let includeMask = 0;
+    let excludeMask = 0;
+    let singletonMinCount = 1;
+    let regionValues = firstRegionMask & ~mnSat;
+
     while (regionValues) {
       const regionBit = regionValues & -regionValues;
       regionValues ^= regionBit;
-      let minCount = 1;
-      let maxCount = 1;
+      const r = 31 - Math.clz32(regionBit);
 
-      for (let i = 1; i < numRegionCells; i++) {
-        const regionCell = regionCells[i];
-        const regionMask = grid[regionCell];
-        if (regionMask === regionBit) minCount++;
-        if (regionMask & regionBit) maxCount++;
-      }
-
+      const minCount = 1
+        + ((mn0 >>> r) & 1)
+        + (((mn1 >>> r) & 1) << 1)
+        + (((mn2 >>> r) & 1) << 2)
+        + (((mn3 >>> r) & 1) << 3)
+        + (((mn4 >>> r) & 1) << 4);
       if (minCount > maxControlCount) continue;
+
       // Clamp to maxControlCount + 1: keeps shifts within range and places
       // maxCount - 1 above internalControlMask when true maxCount exceeds it.
-      maxCount = Math.min(maxCount, maxControlCount + 1);
-      let countMask = internalControlMask & ((1 << maxCount) - (1 << (minCount - 1)));
+      let maxCount = (mxSat & regionBit)
+        ? maxControlCount + 1
+        : 1
+          + ((mx0 >>> r) & 1)
+          + (((mx1 >>> r) & 1) << 1)
+          + (((mx2 >>> r) & 1) << 2)
+          + (((mx3 >>> r) & 1) << 3)
+          + (((mx4 >>> r) & 1) << 4);
+      if (maxCount > maxControlCount + 1) maxCount = maxControlCount + 1;
 
+      let countMask = internalControlMask & ((1 << maxCount) - (1 << (minCount - 1)));
       // Connectivity: an enclosed first cell needs a same-region neighbour.
       if (!(fixedNeighborMask & regionBit)) {
         countMask &= ~(1 << (minCount - 1));
@@ -1625,30 +1656,12 @@ export class ChaosCount extends SudokuConstraintHandler {
       if (!countMask) continue;
       supportedInternalControlMask |= countMask;
       supportedFirstRegionMask |= regionBit;
-      if (allRegionCellsSupported) continue;
+      singletonMinCount = minCount;
       // Drop the lowest supported count (== minCount) to learn if an optional
-      // cell may match, and the highest (== maxCount) to learn if one may not.
-      const includeCountMask = countMask & ~(1 << (minCount - 1));
-      const excludeCountMask = countMask & ~(1 << (maxCount - 1));
-      if (includeCountMask && excludeCountMask) {
-        allRegionCellsSupported = true;
-        continue;
-      }
-      if (!regionCellSupportInitialized) {
-        for (let i = 1; i < numRegionCells; i++) supportedRegionCellMasks[i] = 0;
-        regionCellSupportInitialized = true;
-      }
-
-      for (let i = 1; i < numRegionCells; i++) {
-        const regionCell = regionCells[i];
-        const cellMask = grid[regionCell];
-        if (cellMask === regionBit) {
-          supportedRegionCellMasks[i] |= regionBit;
-        } else {
-          if (excludeCountMask || !(cellMask & regionBit)) supportedRegionCellMasks[i] |= cellMask & ~regionBit;
-          if (includeCountMask && (cellMask & regionBit)) supportedRegionCellMasks[i] |= regionBit;
-        }
-      }
+      // cell may match regionBit, and the highest (== maxCount) to learn if it
+      // may not.
+      if (countMask & ~(1 << (minCount - 1))) includeMask |= regionBit;
+      if (countMask & ~(1 << (maxCount - 1))) excludeMask |= regionBit;
     }
 
     const supportedControlMask = toControlMask(supportedInternalControlMask, offset);
@@ -1662,28 +1675,39 @@ export class ChaosCount extends SudokuConstraintHandler {
       pQueue.addForCell(firstRegionCell);
     }
 
-    if (!allRegionCellsSupported) {
+    // Each surviving first-cell region allows optional cells to match it
+    // (includeMask), avoid it (excludeMask), or both (free). An unfixed cell
+    // can lose candidates only when it contains every surviving region, none
+    // are free, and at most one is must-avoid (two must-avoid regions each
+    // allow the other): drop that single must-avoid region, or keep only the
+    // must-match regions.
+    const isSingleton = !(supportedFirstRegionMask & (supportedFirstRegionMask - 1));
+    let fixedCount = isSingleton ? singletonMinCount : 0;
+    if ((includeMask & excludeMask) === 0 && !(excludeMask & (excludeMask - 1))) {
+      const keepMask = excludeMask ? ~excludeMask : includeMask;
       for (let i = 1; i < numRegionCells; i++) {
         const regionCell = regionCells[i];
         const cellMask = grid[regionCell];
-        const supportedMask = supportedRegionCellMasks[i] & cellMask;
+        if (!(cellMask & (cellMask - 1)) || (supportedFirstRegionMask & ~cellMask)) continue;
+        const supportedMask = cellMask & keepMask;
         if (!supportedMask) return false;
         if (supportedMask !== cellMask) {
           grid[regionCell] = supportedMask;
           pQueue.addForCell(regionCell);
+          if (isSingleton && supportedMask === supportedFirstRegionMask) fixedCount++;
         }
       }
     }
 
-    const firstRegionBit = grid[firstRegionCell];
-    if (this._regionShardMergePairs.length > 0 && this._regionShardState
-      && !(firstRegionBit & (firstRegionBit - 1))) {
+    if (isSingleton && fixedCount > 1
+      && this._regionShardMergePairs.length > 0 && this._regionShardState) {
       const mergePairs = this._regionShardMergePairs;
       const regionCellOffset = this._regionCellOffset;
       for (let i = 0; i < mergePairs.length; i += 2) {
         const regionCellA = regionCells[mergePairs[i]];
         const regionCellB = regionCells[mergePairs[i + 1]];
-        if (grid[regionCellA] === firstRegionBit && grid[regionCellB] === firstRegionBit) {
+        if (grid[regionCellA] === supportedFirstRegionMask
+          && grid[regionCellB] === supportedFirstRegionMask) {
           this._regionShardState.merge(
             grid, regionCellA - regionCellOffset, regionCellB - regionCellOffset, pQueue);
         }

@@ -586,21 +586,37 @@ region.
 
 ```text
 function enforceCount(grid):
-    for each candidate label r of the first cell:
-        minCount ← cells forced to r ; maxCount ← cells that may be r
+    scan listed cells once with 5-bit saturating bit-sliced counters
+        to compute (minCount, maxCount) for every candidate label r of the first cell
+    surviving, includeMask, excludeMask ← ∅, ∅, ∅
+    for each candidate label r of the first cell (not saturated in minCount):
         intersect control with [minCount … maxCount]
-        # dropping the lowest count tells us whether an optional cell may match r;
-        # dropping the highest tells us whether one may fail to.
-        propagate those bounds to each listed cell's region candidates
-    if the first cell's region becomes fixed:
+        if feasible:
+            add r to surviving
+            # dropping minCount tells us whether an optional cell may match r;
+            # dropping maxCount tells us whether one may fail to.
+            if countMask \ {minCount} ≠ ∅: add r to includeMask
+            if countMask \ {maxCount} ≠ ∅: add r to excludeMask
+    if no surviving region is in both includeMask and excludeMask,
+       and excludeMask has at most 1 region:
+        for each unfixed listed cell containing all of surviving:
+            if excludeMask has 1 region: drop excludeMask
+            else: keep only includeMask
+    if surviving is fixed to 1 region and at least 2 listed cells are fixed to it:
         UNION adjacent listed cells fixed to that region
 ```
 
-Changed region cells are queued normally. ChaosCount also merges adjacent listed
-cells already fixed to the first cell's region, queuing the merge endpoints.
-ChaosConstruction's next shard rebuild can discover the same unions (§5.1), but
-performing them here makes the shard state available immediately and preserves
-the propagation scheduling of these clues.
+Changed region cells are queued normally. The 5-bit saturating counters track
+exact counts `0..31` (`1..32` including the first cell), and saturation (`≥ 33`)
+exceeds `maxControlCount + 1` for grids up to 16×16. The three masks avoid
+per-cell scratch arrays: if any surviving region is free (in both `includeMask`
+and `excludeMask`), at least two are must-avoid, or an unfixed cell is missing
+a surviving region, every candidate in that cell already has a valid scenario.
+ChaosCount also merges adjacent listed cells already fixed to the first cell's
+region (when `fixedCount > 1`), queuing the merge endpoints. ChaosConstruction's
+next shard rebuild can discover the same unions (§5.1), but performing them
+here makes the shard state available immediately and preserves the propagation
+scheduling of these clues.
 
 `initialize` clamps the control to the feasible count range `[minCount, maxCount]`.
 The first listed cell is always in its own region, so `minCount ≥ 1` (count 0 is

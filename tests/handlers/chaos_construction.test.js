@@ -1038,4 +1038,75 @@ await runTest('ChaosCount with >= 32 counted cells does not overflow 32-bit shif
   assert.equal(grid33[regionCells[0]], valueMask(2));
 });
 
+await runTest('ChaosCount multi-label pruning restricts only unfixed cells containing all surviving first-cell regions', () => {
+  const makeCase = (control, first, others) => {
+    const geometry = CellGeometry.fromGridSize(4);
+    geometry.addVarCellsForConstraints([new SudokuConstraint.ChaosConstruction()]);
+    const grid = makeChaosGrid(geometry);
+    const regionCells = geometry.varCellsForGroup('CC');
+    const handler = makeChaosCount(
+      geometry, 0, [regionCells[0], ...others.map((_, i) => regionCells[i + 1])], grid);
+    grid[0] = control;
+    grid[regionCells[0]] = first;
+    others.forEach((m, i) => { grid[regionCells[i + 1]] = m; });
+    assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
+    return others.map((_, i) => grid[regionCells[i + 1]]);
+  };
+
+  // All must-match (regions 1 and 2): cell containing both narrows to {1, 2};
+  // cells missing one or already fixed stay untouched.
+  assert.deepEqual(
+    makeCase(valueMask(3), valueMask(1, 2), [
+      valueMask(1, 2, 3),
+      valueMask(1, 3),
+      valueMask(2, 3),
+      valueMask(3),
+    ]),
+    [valueMask(1, 2), valueMask(1, 3), valueMask(2, 3), valueMask(3)]);
+
+  // One must-avoid (region 2) and one must-match (region 1): cell containing
+  // both drops only region 2.
+  assert.deepEqual(
+    makeCase(valueMask(2), valueMask(1, 2), [
+      valueMask(1, 2, 3),
+      valueMask(2),
+      valueMask(2, 3),
+    ]),
+    [valueMask(1, 3), valueMask(2), valueMask(2, 3)]);
+
+  // Two must-avoid regions (1 and 2): neither can be eliminated.
+  assert.deepEqual(
+    makeCase(valueMask(1), valueMask(1, 2), [
+      valueMask(1, 2, 3),
+      valueMask(1, 2, 4),
+    ]),
+    [valueMask(1, 2, 3), valueMask(1, 2, 4)]);
+
+  // Free regions (both may match and avoid): no cell is pruned.
+  assert.deepEqual(
+    makeCase(valueMask(2), valueMask(1, 2), [
+      valueMask(1, 2, 3),
+      valueMask(1, 2, 4),
+    ]),
+    [valueMask(1, 2, 3), valueMask(1, 2, 4)]);
+});
+
+await runTest('ChaosCount saturating minCount rejects >= 32 fixed matches without wrap', () => {
+  const context = makeChaosContext('9x9');
+  const { gridContext, grid, regionCells } = context;
+  const runCells = [80, ...Array.from({ length: 33 }, (_, i) => i)];
+  const handler = new ChaosCount(80, runCells.map(i => regionCells[i]), regionCells[0], 0);
+  grid[80] = valueMask(2);
+  grid[regionCells[80]] = valueMask(1, 2);
+  for (let i = 0; i < 32; i++) grid[regionCells[i]] = valueMask(1);
+  grid[regionCells[32]] = valueMask(2);
+  assert.equal(gridContext.initializeHandler(handler, {
+    cellExclusions: context.cellExclusions,
+  }), true);
+  assert.equal(handler.enforceConsistency(grid, createAccumulator()), true);
+  assert.equal(grid[regionCells[80]], valueMask(2));
+  assert.equal(grid[regionCells[0]], valueMask(1));
+  assert.equal(grid[regionCells[32]], valueMask(2));
+});
+
 logSuiteComplete('ChaosConstruction handler');
