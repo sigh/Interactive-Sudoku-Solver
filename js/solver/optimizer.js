@@ -2,7 +2,6 @@ const {
   memoize,
   arrayDifference,
   setIntersectSize,
-  arrayIntersect,
   arrayRemoveValue,
   BitSet,
   elementarySymmetricSum,
@@ -599,7 +598,7 @@ export class SudokuConstraintOptimizer {
 
     // Don't pass in the sum handlers so that this phase can operate on all the
     // new sum handlers that were added.
-    this._addSumComplementCells(handlerSet);
+    this._linkSumsToHouses(handlerSet, geometry);
 
     return;
   }
@@ -801,47 +800,51 @@ export class SudokuConstraintOptimizer {
     return newHandlers;
   }
 
-  _findCommonHandlers(cells, handlerSet, handlerIndexes) {
-    const cellMap = handlerSet.getOrdinaryHandlerMap();
+  // Attach containing house complements and (for supported small cages)
+  // intersecting house links sharing >= 2 cells.
+  _linkSumsToHouses(handlerSet, geometry) {
+    const houses = handlerSet.getAllofType(HandlerModule.PerfectAllDifferent);
+    if (!houses.length) return;
+    const sumHandlers = handlerSet.getAllofType(SumHandlerModule.Sum);
+    if (!sumHandlers.length) return;
 
-    let commonHandlers = handlerIndexes;
-    for (const c of cells) {
-      commonHandlers = arrayIntersect(commonHandlers, cellMap[c]);
-      if (commonHandlers.length === 0) return commonHandlers;
-    }
-
-    return commonHandlers;
-  }
-
-  _addSumComplementCells(handlerSet) {
-    const allDiffHandlerIndexes = handlerSet.getAllofType(
-      HandlerModule.PerfectAllDifferent).map(h => handlerSet.getIndex(h));
-
-    for (const h of handlerSet.getAllofType(SumHandlerModule.Sum)) {
+    const houseSets = houses.map(h => new Set(h.cells));
+    for (const h of sumHandlers) {
       if (!h.onlyUnitCoeffs()) continue;
-
       const cells = h.cells;
-      const commonHandlers = this._findCommonHandlers(
-        cells, handlerSet, allDiffHandlerIndexes);
-      if (commonHandlers.length === 0) continue;
-      // Prefer the smallest containing handler: fewer complement cells and a
-      // tighter valueMask give stronger propagation.
-      let commonHandler = handlerSet.getHandler(commonHandlers[0]);
-      for (let i = 1; i < commonHandlers.length; i++) {
-        const h = handlerSet.getHandler(commonHandlers[i]);
-        if (h.cells.length < commonHandler.cells.length) {
-          commonHandler = h;
+      const wantPartial = SumHandlerModule.Sum.supportsInlineCage(
+        cells.length, geometry.numValues);
+
+      let smallestContaining = null;
+      let linkCount = 0;
+      for (let i = 0; i < houses.length; i++) {
+        const house = houses[i];
+        const houseSet = houseSets[i];
+        let overlap = 0;
+        for (const c of cells) if (houseSet.has(c)) overlap++;
+        if (!overlap || overlap === house.cells.length) continue;
+
+        if (wantPartial) {
+          if (overlap >= 2) {
+            h.addHouseLink(house.cells, house.valueMask());
+            linkCount++;
+          }
+        } else if (overlap === cells.length &&
+          (!smallestContaining || house.cells.length < smallestContaining.cells.length)) {
+          smallestContaining = house;
         }
       }
 
-      const complementCells = arrayDifference(commonHandler.cells, cells);
-      h.setComplementCells(complementCells, commonHandler.valueMask());
-
-      if (this._debugLogger) {
-        this._debugLogger.log({
-          loc: '_addSumComplementCells',
-          msg: 'Set complement cells',
-          cells: complementCells
+      if (smallestContaining) {
+        h.addHouseLink(smallestContaining.cells, smallestContaining.valueMask());
+        linkCount = 1;
+      }
+      if (linkCount) {
+        this._debugLogger?.log({
+          loc: '_linkSumsToHouses',
+          msg: 'Set house links',
+          cells,
+          args: { count: linkCount },
         });
       }
     }
@@ -1194,7 +1197,6 @@ export class SudokuConstraintOptimizer {
         if (overlapSize === k.cells.length) {
           constrainedCells.push(...k.cells);
           constrainedSum += k.sum();
-          k.setComplementCells(arrayDifference(h.cells, k.cells), h.valueMask());
         } else if (k.cells.length - overlapSize === 1) {
           outies.push(k);
         }
@@ -1242,7 +1244,6 @@ export class SudokuConstraintOptimizer {
 
       const complementHandler = new SumHandlerModule.Sum(
         complementCells, complementSum);
-      complementHandler.setComplementCells(constrainedCells, h.valueMask());
       newHandlers.push(complementHandler);
       if (this._debugLogger) {
         this._logAddHandler('_makeHiddenCageHandlers', complementHandler, {

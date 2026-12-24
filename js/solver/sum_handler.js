@@ -1,4 +1,4 @@
-const { memoize, MultiMap, countOnes16bit, sortedArrayCopy, insertionSortInts } = await import('../util.js' + self.VERSION_PARAM);
+const { memoize, MultiMap, countOnes16bit, sortedArrayCopy, insertionSortInts, arrayDifference } = await import('../util.js' + self.VERSION_PARAM);
 const { LookupTables } = await import('./lookup_tables.js' + self.VERSION_PARAM);
 const { SudokuConstraintHandler, HandlerUtil, InvalidConstraintError } = await import('./handlers.js' + self.VERSION_PARAM);
 const { GEOMETRY_MAX, GEOMETRY_9x9 } = await import('../cell_geometry.js' + self.VERSION_PARAM);
@@ -46,7 +46,7 @@ const sortedCellsBuffer = new Uint32Array(16);
 const uniqueCellsBuffer = new Uint32Array(16);
 const uniqueCellPossibilitiesBuffer = new Uint16Array(16);
 
-const restrictCellsAndQueue = (grid, cells, keepMask, pQueue) => {
+const restrictCells = (grid, cells, keepMask, pQueue) => {
   for (let i = 0; i < cells.length; i++) {
     const cell = cells[i];
     const value = grid[cell];
@@ -54,11 +54,21 @@ const restrictCellsAndQueue = (grid, cells, keepMask, pQueue) => {
     if (restricted !== value) {
       if (!restricted) return false;
       grid[cell] = restricted;
-      pQueue.addForCell(cell);
+      if (pQueue) pQueue.addForCell(cell);
     }
   }
   return true;
 };
+
+const EMPTY_CELLS = new Uint16Array(0);
+const INLINE_CAGE_MIN_CELLS = 3;
+const INLINE_CAGE_MAX_CELLS = 5;
+const INLINE_CAGE_MAX_VALUES = GEOMETRY_9x9.numValues;
+const inlineSubsetUnions = new Uint16Array(1 << INLINE_CAGE_MAX_CELLS);
+const INLINE_SUBSET_LEVEL = new Uint8Array(1 << INLINE_CAGE_MAX_CELLS);
+for (let m = 1; m < INLINE_SUBSET_LEVEL.length; m++) {
+  INLINE_SUBSET_LEVEL[m] = countOnes16bit(m) - 1;
+}
 
 // Enforces a weighted linear equation `Σ coeff·value = sum` over the cells
 // (killer cages, arithmetic sums, equalities). See sum.md for the full
@@ -69,14 +79,20 @@ export class Sum extends SudokuConstraintHandler {
   _coeffGroups = [];
   _exclusionGroupIds = null;
   _cellExclusions = null;
-  _complementCells = null;
-  _complementValueMask = 0;
+  _houseLinks = null;
+  _inlineTable = null;
   _sumData = null;
   _flags = 0;
 
   // Exposed for unit tests.
   static _FLAG_CAGE = FLAG_CAGE;
   static _COEFF_GROUP_MASK = COEFF_GROUP_MASK;
+
+  static supportsInlineCage(numCells, numValues) {
+    return numValues <= INLINE_CAGE_MAX_VALUES
+      && numCells >= INLINE_CAGE_MIN_CELLS
+      && numCells <= INLINE_CAGE_MAX_CELLS;
+  }
 
   static makeEqual(cells0, cells1) {
     // Make cell0 the longer array, as it will be the positive cells.
@@ -179,12 +195,21 @@ export class Sum extends SudokuConstraintHandler {
     return this._coeffGroups.every(g => Math.abs(g.coeff) === 1);
   }
 
-  setComplementCells(cells, valueMask) {
+  // Link this Sum to a PerfectAllDifferent house (its cells and valueMask).
+  addHouseLink(houseCells, valueMask) {
     if (!this.onlyUnitCoeffs()) {
-      throw Error("Can't use complementCells with non-unit coefficients.");
+      throw Error("Can't add house link with non-unit coefficients.");
     }
-    this._complementCells = cells;
-    this._complementValueMask = valueMask;
+    const hmc = arrayDifference(houseCells, this.cells);
+    if (!hmc.length) return;
+    const cmh = arrayDifference(this.cells, houseCells);
+    const link = {
+      houseMinusCage: Uint16Array.from(hmc),
+      cageMinusHouse: cmh.length ? Uint16Array.from(cmh) : EMPTY_CELLS,
+      valueMask,
+    };
+    if (this._houseLinks === null) this._houseLinks = [link];
+    else this._houseLinks.push(link);
   }
 
   coefficients() {
@@ -209,6 +234,7 @@ export class Sum extends SudokuConstraintHandler {
 
   initialize(initialGridCells, cellExclusions, geometry, stateAllocator) {
     this._sumData = SumData.get(geometry.numValues);
+    this._inlineTable = null;
 
     this._sum = this._rawSum;
     if (geometry.valueOffset) {
@@ -308,8 +334,27 @@ export class Sum extends SudokuConstraintHandler {
       seenMinMaxsBuffer = new Uint32Array(this.cells.length);
     }
 
-    if ((this._flags & FLAG_CAGE) && this._sum > this._sumData.maxCageSum) {
-      return false;
+    if (this._flags & FLAG_CAGE) {
+      if (!this._sumData.killerCageSums[this.cells.length]?.[this._sum]?.length) {
+        return false;
+      }
+      if (this._houseLinks !== null) {
+        this._inlineTable = this._sumData.getInlineCageTable(
+          this.cells.length, this._sum);
+        if (this._inlineTable === null) {
+          // Without inline tables, retain only the smallest containing-house link.
+          let smallest = null;
+          for (const link of this._houseLinks) {
+            if (link.cageMinusHouse.length === 0 &&
+              (!smallest || link.houseMinusCage.length < smallest.houseMinusCage.length)) {
+              smallest = link;
+            }
+          }
+          this._houseLinks = smallest ? [smallest] : null;
+        }
+      }
+    } else {
+      this._houseLinks = null;
     }
 
     return true;
@@ -538,7 +583,8 @@ export class Sum extends SudokuConstraintHandler {
 
   _enforceCombinationsWithComplement(grid, pQueue) {
     const set0 = this.cells;
-    const set1 = this._complementCells;
+    const link = this._houseLinks[0];
+    const set1 = link.houseMinusCage;
     const sum = this._sum;
 
     let values0 = 0;
@@ -563,7 +609,7 @@ export class Sum extends SudokuConstraintHandler {
     // Use the value mask of the containing region so that the complement is
     // computed within the correct value space.
     const notValues0 = ~values0;
-    const notValues1 = ~values1 & this._complementValueMask;
+    const notValues1 = ~values1 & link.valueMask;
     for (let j = 0; j < cageSums.length; j++) {
       const option = cageSums[j];
       // Branchlessly check that the option is consistent with both set0 and
@@ -580,16 +626,90 @@ export class Sum extends SudokuConstraintHandler {
 
     // Remove any values that aren't part of any solution.
     if ((values0 & ~possibilities0) &&
-      !restrictCellsAndQueue(grid, set0, possibilities0, pQueue)) {
+      !restrictCells(grid, set0, possibilities0, pQueue)) {
       return false;
     }
     if ((values1 & ~possibilities1) &&
-      !restrictCellsAndQueue(grid, set1, possibilities1, pQueue)) {
+      !restrictCells(grid, set1, possibilities1, pQueue)) {
       return false;
     }
 
     // NOTE: Seems like require uniques doesn't help much here.
 
+    return true;
+  }
+
+  _enforceInlineCage(grid, pQueue) {
+    const links = this._houseLinks;
+    const table = this._inlineTable;
+    const k = table.k;
+    const shift = table.shift;
+    const atLeast = table.atLeast;
+    const union = table.union;
+
+    // 1. House -> cage: digits absent outside the cage must appear in H ∩ C.
+    let need = 0;
+    for (let l = 0; l < links.length; l++) {
+      const link = links[l];
+      const hmc = link.houseMinusCage;
+      let outside = 0;
+      for (let i = 0; i < hmc.length; i++) outside |= grid[hmc[i]];
+      const forced = link.valueMask & ~outside;
+      if (!forced) continue;
+      need |= forced;
+      if (!restrictCells(grid, link.cageMinusHouse, ~forced, null)) {
+        return false;
+      }
+    }
+    let live = table.allOptions;
+    if (need) {
+      const needCount = countOnes16bit(need);
+      if (needCount > k) return false;
+      live = atLeast[((needCount - 1) << shift) | need];
+      if (!live) return false;
+    }
+
+    // 2. Hall check over all 2^k - 1 nonempty subsets of the cage.
+    const cells = this.cells;
+    inlineSubsetUnions[0] = 0;
+    for (let i = 0; i < k; i++) {
+      const v = grid[cells[i]];
+      const bit = 1 << i;
+      for (let m = 0; m < bit; m++) {
+        const idx = bit | m;
+        const u = inlineSubsetUnions[m] | v;
+        inlineSubsetUnions[idx] = u;
+        live &= atLeast[(INLINE_SUBSET_LEVEL[idx] << shift) | u];
+      }
+      if (!live) return false;
+    }
+
+    // 3. Conservative per-cell projection using the (k - 1)-cell unions.
+    const uAll = union[live];
+    const fullMask = (1 << k) - 1;
+    const fullOffset = (k - 1) << shift;
+    let fixed = 0;
+    for (let i = 0; i < k; i++) {
+      const others = inlineSubsetUnions[fullMask ^ (1 << i)];
+      const nv = grid[cells[i]] & ((uAll & ~others) | union[live & atLeast[fullOffset | others]]);
+      if (!nv) return false;
+      grid[cells[i]] = nv;
+      fixed |= (!(nv & (nv - 1))) * nv;
+    }
+
+    // 4. Cage -> house: mandatory unfixed digits confined to H ∩ C leave H \ C.
+    const mustUnfixed = table.common[live] & ~fixed;
+    if (!mustUnfixed) return true;
+    for (let l = 0; l < links.length; l++) {
+      const link = links[l];
+      const cmh = link.cageMinusHouse;
+      let cageOutside = 0;
+      for (let i = 0; i < cmh.length; i++) cageOutside |= grid[cmh[i]];
+      const pushOut = mustUnfixed & ~cageOutside;
+      if (pushOut && !restrictCells(grid, link.houseMinusCage, ~pushOut, pQueue)) {
+        return false;
+      }
+    }
     return true;
   }
 
@@ -902,6 +1022,8 @@ export class Sum extends SudokuConstraintHandler {
   }
 
   enforceConsistency(grid, pQueue) {
+    if (this._inlineTable !== null) return this._enforceInlineCage(grid, pQueue);
+
     const sum = this._sum;
     const coeffGroups = this._coeffGroups;
     const rangeInfo = this._sumData.lookupTables.rangeInfo;
@@ -983,7 +1105,7 @@ export class Sum extends SudokuConstraintHandler {
       }
     }
 
-    if (this._complementCells !== null) {
+    if (this._houseLinks !== null) {
       return this._enforceCombinationsWithComplement(grid, pQueue);
     }
 
@@ -1015,14 +1137,14 @@ class SumData {
     this.allValues = this.lookupTables.allValues;
 
     const combinations = this.lookupTables.combinations;
-    this.maxCageSum = numValues * (numValues + 1) / 2;
+    const maxCageSum = numValues * (numValues + 1) / 2;
 
     this.killerCageSums = (() => {
       let table = [];
       for (let n = 0; n < numValues + 1; n++) {
         let totals = [];
         table.push(totals);
-        for (let i = 0; i < this.maxCageSum + 1; i++) {
+        for (let i = 0; i < maxCageSum + 1; i++) {
           totals.push([]);
         }
       }
@@ -1088,5 +1210,49 @@ class SumData {
       }
       return table;
     })();
+
+    // Lazily populated bit-parallel tables for 3..5-cell cages (numValues <= 9).
+    this._inlineCageTables = numValues <= INLINE_CAGE_MAX_VALUES
+      ? Array.from({ length: INLINE_CAGE_MAX_CELLS + 1 }, () => [])
+      : null;
+  }
+
+  // Returns the bit-parallel table for (k, sum), or null if unsupported.
+  // For numValues <= 9 and 3 <= k <= 5, every bucket has at most 12 options,
+  // so option masks always fit in Uint16Array (<= 16 bits).
+  getInlineCageTable(k, sum) {
+    if (!Sum.supportsInlineCage(k, this.numValues)) return null;
+    const options = this.killerCageSums[k]?.[sum];
+    if (!options?.length || options.length > 16) return null;
+
+    const bySum = this._inlineCageTables[k];
+    if (bySum[sum] !== undefined) return bySum[sum];
+
+    const m = this.numValues;
+    const S = 1 << m;
+    const numMasks = 1 << options.length;
+
+    const atLeast = new Uint16Array(k * S);
+    for (let j = 0; j < options.length; j++) {
+      const o = options[j];
+      const bit = 1 << j;
+      for (let mask = 0; mask < S; mask++) {
+        const hits = countOnes16bit(o & mask);
+        for (let s = 0; s < hits; s++) atLeast[s * S + mask] |= bit;
+      }
+    }
+
+    const union = new Uint16Array(numMasks);
+    const common = new Uint16Array(numMasks);
+    common[0] = this.allValues;
+    for (let live = 1; live < numMasks; live++) {
+      const lsb = live & -live;
+      const opt = options[31 - Math.clz32(lsb)];
+      const prev = live ^ lsb;
+      union[live] = union[prev] | opt;
+      common[live] = common[prev] & opt;
+    }
+
+    return (bySum[sum] = { k, shift: m, allOptions: numMasks - 1, atLeast, union, common });
   }
 }

@@ -61,7 +61,9 @@ for (const offset of [0, -1]) {
 
     assert.ok(cage);
     assert.equal(cage.sum(), 6 + 3 * offset);
-    assert.deepEqual([...cage._complementCells], [3]);
+    const containing = cage._houseLinks?.find(l => l.cageMinusHouse.length === 0);
+    assert.ok(containing);
+    assert.deepEqual([...containing.houseMinusCage], [3]);
     const expected = classicSolutions.filter(s => s[0] === '1' && s[3] === '4');
     assert.equal(expected.length, 24);
     assert.deepEqual(collectSolutions(solver), expected);

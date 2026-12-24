@@ -412,9 +412,10 @@ await runTest('Sum should split more than 16 singleton exclusion groups', () => 
 
 await runTest('Sum should restrict values based on complement cells', () => {
   const context = new GridTestContext();
-  const complementCells = context.cells(10).slice(2);
+  const houseCells = context.cells(10);
+  const complementCells = houseCells.slice(2);
   const { handler } = initializeSum({ numCells: 2, sum: 10, context });
-  handler.setComplementCells(complementCells, context.lookupTables.allValues);
+  handler.addHouseLink(houseCells, context.lookupTables.allValues);
 
   const assignments = {
     0: [1, 2, 8, 9],
@@ -442,7 +443,7 @@ await runTest('Sum complement cells with restricted valueMask', () => {
 
   // Sum cells: cells 0,1 with sum=3. Complement cells: cells 2,3.
   const { handler } = initializeSum({ numCells: 2, sum: 3, context });
-  handler.setComplementCells(allCells.slice(2), restrictedValueMask);
+  handler.addHouseLink(allCells, restrictedValueMask);
 
   const grid = applyCandidates(context.grid, {
     0: [1, 2, 3],
@@ -519,7 +520,7 @@ await runTest('Sum should reject non-integer totals during initialization', () =
 });
 
 await runTest('Sum should detect impossible bounds when minimum exceeds the target', () => {
-  const { handler, context } = initializeSum({ numCells: 4, sum: 5 });
+  const { handler, context } = initializeSum({ numCells: 4, sum: 10 });
   const grid = applyCandidates(context.grid, {
     0: [8, 9],
     1: [7, 9],
@@ -889,7 +890,7 @@ await runTest('Sum rejects empty cells even when minSum equals maxSum or count o
 
 await runTest('Sum rejects pure cage when an unfixed cell only has fixed cage values', () => {
   // 4 unfixed cells so enforcement reaches _restrictCellsSingleExclusionGroup.
-  const { handler, context } = initializeSum({ numCells: 6, sum: 20 });
+  const { handler, context } = initializeSum({ numCells: 6, sum: 21 });
   const grid = applyCandidates(context.grid, {
     0: [1], 1: [2], 2: [1, 2],
     3: [3, 4, 5, 6, 7], 4: [3, 4, 5, 6, 7], 5: [3, 4, 5, 6, 7],

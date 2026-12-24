@@ -121,6 +121,7 @@ each group's coefficient, then dispatches.
 
 ```text
 function enforceConsistency(grid):
+    if inline table attached:        enforce inline cage          # §9; return
     minSum, maxSum, fixedSum, numUnfixed ← aggregate over all groups   # §2.2
     if sum < minSum or maxSum < sum: return CONFLICT              # unreachable
     if minSum = maxSum:              return OK     # every cell fixed; already exact
@@ -129,7 +130,7 @@ function enforceConsistency(grid):
     if few unfixed cells:            enforce them exactly             # §6
     else:                            restrict value ranges by slack   # §4
 
-    if a complement set is attached: enforce cage/complement          # §8; return
+    if a containing house link is attached: enforce cage/complement   # §8; return
     if few unfixed cells:            return OK            # nothing more to add
     if pure cage:                    killer-cage combination filtering  # §7
     else:                            uniqueness-aware tightening       # §5
@@ -324,12 +325,14 @@ individual cells:
   `{1,2}, {1,2}, {2,3,4,5}, {2,3,4,5}`, this filter removes `5` but leaves `2`
   in the last two cells even though `{1,2}` is consumed by the first two.
 
-## 8. Complement Optimization
+## 8. Complement Optimization (via `_houseLinks`)
 
-A cage that exactly fills the *remaining* cells of a house has a dual: the rest of
-the house (its **complement**) must hold the house's other values and sum to the
-house total minus `sum`. `setComplementCells` attaches that complement (only for
-unit coefficients), and the two are filtered together.
+A cage `C` contained inside a `PerfectAllDifferent` house `H` is represented as
+a house link with `houseMinusCage = H \ C` and `cageMinusHouse = ∅`.
+`addHouseLink(houseCells, valueMask)` attaches a house link (unit
+coefficients only). For cages that do not use the inline table path (§9, e.g.
+`k ≥ 6` or `numValues > 9`), `Sum.initialize` retains only the containing link
+and `enforceConsistency` runs `_enforceCombinationsWithComplement`:
 
 ```text
 function enforceCombinationsWithComplement(grid):
@@ -347,7 +350,45 @@ The check is done branchlessly over the precomputed combinations. Reasoning abou
 both halves at once prunes more than the cage alone, because a combination is
 viable only if its *complement* can also be placed in the remaining house cells.
 
-## 9. Implementation Notes
+## 9. Inline Bidirectional House Links (3–5 Cell Cages)
+
+For mutually-exclusive unit cages of size `k ∈ {3, 4, 5}` on grids with
+`numValues ≤ 9` (so every size/total bucket has at most 12 combinations, fitting
+in 16-bit option masks), `_linkSumsToHouses` collects links to every
+`PerfectAllDifferent` house `H` sharing at least two cells with `C` (and having
+at least one cell in `H \ C`). This subsumes containing-house complements
+(`C \ H = ∅`). Both essential and optimizer-derived sums receive links.
+
+When `Sum.initialize` sees `FLAG_CAGE` together with attached house links, it
+lazily fetches a shared immutable bit-parallel table from `SumData` keyed by
+`(k, sum)` (all `2^k − 1` nonempty subsets fit in 16-bit combination masks):
+
+- `atLeast[s · 2^numValues + mask]` — options sharing at least `s + 1` digits
+  with `mask` (also answers `need ⊆ o` as `|o ∩ need| ≥ |need|` when `need ≠ 0`);
+- `union[live]` / `common[live]` — bitwise OR / AND of surviving options.
+
+On each visit, `enforceConsistency` dispatches to `_enforceInlineCage`:
+
+1. **House → cage (incoming):** for each link, digits in
+   `H.valueMask \ union(H \ C)` must occur in `H ∩ C`. Because `C` is
+   all-distinct, those digits are accumulated into `need` and removed from
+   `C \ H`. The surviving mask starts at `allOptions` when `need = 0`, fails if
+   `|need| > k`, or starts at `atLeast[(|need| − 1) · 2^numValues + need]`.
+2. **Exact Hall check:** intersects `live` with `atLeast[(|S|−1)·2^numValues + union(S)]`
+   for all `2^k − 1` nonempty subsets `S ⊆ C` (7, 15, or 31 lookups), exiting
+   early between subset-size layers whenever `live` becomes `0`.
+3. **Conservative cell projection:** for each cell `i`, letting `others_i` be
+   the union of the other `k − 1` cells (already computed in step 2), a digit
+   `d` of a surviving option must go into cell `i` if `d ∉ others_i`, or else
+   all `k` digits of that option must fit in `others_i`. Thus
+   `grid[i] &= (union[live] & ~others_i) | union[live & atLeast[(k−1)·2^numValues + others_i]]`.
+   This retains every supported candidate (exact on the option list `live`,
+   conservative per cell).
+4. **Cage → house (outgoing):** any unfixed digit in `common[live]` absent from
+   `union(C \ H)` must occur in `H ∩ C`, so it is removed from `H \ C` (queuing
+   each modified cell).
+
+## 10. Implementation Notes
 
 - **Shared, memoized tables.** All lookup tables are in `SumData`, fetched by
   `SumData.get(numValues)` and memoized, so every sum handler on a grid shares one
@@ -360,6 +401,6 @@ viable only if its *complement* can also be placed in the remaining house cells.
   lets both §4 and §5 stop as soon as the remaining slack provably cannot remove
   anything from any smaller-coefficient group.
 - **Layering.** The cheap aggregate bounds (§3) run every call and resolve the
-  common cases; the stronger filters (§6–§8) run only when the structure makes
+  common cases; the stronger filters (§6–§9) run only when the structure makes
   them affordable, keeping the handler fast on large cages while reaching GAC on
   the exact small cases (§6) and combination-level pruning on pure cages (§7).

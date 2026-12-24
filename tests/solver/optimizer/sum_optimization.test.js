@@ -796,8 +796,6 @@ await runTest('_makeHiddenCageHandlers: PerfectAllDifferent creates complement h
   assert.ok(result[0] instanceof SumHandlerModule.Sum);
   assert.deepEqual([...result[0].cells], [2, 3]);
   assert.equal(result[0].sum(), 7);
-  assert.deepEqual([...result[0]._complementCells], [0, 1]);
-  assert.equal(result[0]._complementValueMask, valueMask);
 });
 
 await runTest('_makeHiddenCageHandlers: PerfectAllDifferent outie uses region sum', () => {
@@ -822,10 +820,10 @@ await runTest('_makeHiddenCageHandlers: PerfectAllDifferent outie uses region su
 });
 
 // =============================================================================
-// _addSumComplementCells tests
+// _linkSumsToHouses tests
 // =============================================================================
 
-await runTest('_addSumComplementCells: sets complement from grid-house sized PerfectAllDifferent', () => {
+await runTest('_linkSumsToHouses: sets complement from grid-house sized PerfectAllDifferent', () => {
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
   const geometry = CellGeometry.fromGridSize(9);
 
@@ -838,14 +836,16 @@ await runTest('_addSumComplementCells: sets complement from grid-house sized Per
   const handlerSet = new HandlerSet(
     [houseHandler, sumHandler], geometry.numGridCells);
 
-  optimizer._addSumComplementCells(handlerSet);
+  optimizer._linkSumsToHouses(handlerSet, geometry);
 
-  // The sum handler should have complement cells set to the remaining region cells.
-  assert.deepEqual([...sumHandler._complementCells], [3, 4, 5, 6, 7, 8]);
-  assert.equal(sumHandler._complementValueMask, houseHandler.valueMask());
+  // The sum handler should have a containing house link for the remaining region cells.
+  assert.equal(sumHandler._houseLinks.length, 1);
+  assert.deepEqual([...sumHandler._houseLinks[0].houseMinusCage], [3, 4, 5, 6, 7, 8]);
+  assert.equal(sumHandler._houseLinks[0].cageMinusHouse.length, 0);
+  assert.equal(sumHandler._houseLinks[0].valueMask, houseHandler.valueMask());
 });
 
-await runTest('_addSumComplementCells: sets complement from PerfectAllDifferent', () => {
+await runTest('_linkSumsToHouses: sets complement from PerfectAllDifferent', () => {
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
   const geometry = CellGeometry.fromGridSize(9);
 
@@ -861,13 +861,15 @@ await runTest('_addSumComplementCells: sets complement from PerfectAllDifferent'
   const handlerSet = new HandlerSet(
     [padHandler, sumHandler], geometry.numGridCells);
 
-  optimizer._addSumComplementCells(handlerSet);
+  optimizer._linkSumsToHouses(handlerSet, geometry);
 
-  assert.deepEqual([...sumHandler._complementCells], [2, 3]);
-  assert.equal(sumHandler._complementValueMask, valueMask);
+  assert.equal(sumHandler._houseLinks.length, 1);
+  assert.deepEqual([...sumHandler._houseLinks[0].houseMinusCage], [2, 3]);
+  assert.equal(sumHandler._houseLinks[0].cageMinusHouse.length, 0);
+  assert.equal(sumHandler._houseLinks[0].valueMask, valueMask);
 });
 
-await runTest('_addSumComplementCells: prefers smallest containing handler', () => {
+await runTest('_linkSumsToHouses: prefers smallest containing handler', () => {
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
   const geometry = CellGeometry.fromGridSize(9);
 
@@ -885,14 +887,16 @@ await runTest('_addSumComplementCells: prefers smallest containing handler', () 
   const handlerSet = new HandlerSet(
     [houseHandler, padHandler, sumHandler], geometry.numGridCells);
 
-  optimizer._addSumComplementCells(handlerSet);
+  optimizer._linkSumsToHouses(handlerSet, geometry);
 
   // Should pick the 4-cell PAD, not the 9-cell region.
-  assert.deepEqual([...sumHandler._complementCells], [2, 3]);
-  assert.equal(sumHandler._complementValueMask, valueMask);
+  assert.equal(sumHandler._houseLinks.length, 1);
+  assert.deepEqual([...sumHandler._houseLinks[0].houseMinusCage], [2, 3]);
+  assert.equal(sumHandler._houseLinks[0].cageMinusHouse.length, 0);
+  assert.equal(sumHandler._houseLinks[0].valueMask, valueMask);
 });
 
-await runTest('_addSumComplementCells: no match when sum not contained', () => {
+await runTest('_linkSumsToHouses: no match when sum not contained', () => {
   const optimizer = new SudokuConstraintOptimizer({ enableLogs: false });
   const geometry = CellGeometry.fromGridSize(9);
 
@@ -907,9 +911,10 @@ await runTest('_addSumComplementCells: no match when sum not contained', () => {
   const handlerSet = new HandlerSet(
     [houseHandler, sumHandler], geometry.numGridCells);
 
-  optimizer._addSumComplementCells(handlerSet);
+  optimizer._linkSumsToHouses(handlerSet, geometry);
 
-  assert.equal(sumHandler._complementCells, null);
+  // Partial overlap [0, 1] creates a partial link, but no containing link (empty cageMinusHouse).
+  assert.equal(sumHandler._houseLinks.every(l => l.cageMinusHouse.length > 0), true);
 });
 
 await runTest('_fillInSumGap: skips grids without a full-house axis and uses effectiveValueInfo', async () => {
