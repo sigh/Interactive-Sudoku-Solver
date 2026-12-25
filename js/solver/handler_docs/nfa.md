@@ -241,6 +241,10 @@ argument of §5 carries over verbatim.
 - **Small automata.** The compile-time reductions in `optimizeNFA` (dead-state
   removal and simulation merging) keep `numStates` down, which bounds both the
   memory of the state pool and the work per layer.
+- **Single-word fast path.** When `numStates ≤ 32` (`_layerSize === 1`),
+  `_enforceSingleWord` runs both passes on scalar 32-bit registers directly,
+  avoiding inner word loops, `_scratchWords` traffic, `entry >>> 21` shifts,
+  and `i * layerSize` multiplies.
 - **Incremental between calls.** A full call is `O(k × activeStates ×
   avgTransitions)`. Most calls see a line that barely changed, so the handler
   memoizes the last successful call and redoes only the part that can differ

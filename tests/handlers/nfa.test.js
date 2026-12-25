@@ -711,4 +711,64 @@ await runTest('NFAConstraint getNFA should return the compressed NFA', () => {
   assert.strictEqual(handler.getNFA(), cnfa);
 });
 
+await runTest('NFAConstraint single-word (32-state) path matches multi-word (33-state) path', () => {
+  const buildNfa = (addDummyState) => {
+    const nfa = new NFA();
+    nfa.addStartId(0);
+    nfa.addStartId(31);
+    for (let s = 0; s < 31; s++) {
+      nfa.addTransition(s, s + 1, new NFA.Symbol(1));
+      nfa.addTransition(s, 31, new NFA.Symbol(2));
+    }
+    nfa.addTransition(31, 31, new NFA.Symbol(1));
+    nfa.addTransition(31, 1, new NFA.Symbol(3));
+    nfa.addTransition(31, 0, new NFA.Symbol(4));  // segment break
+    nfa.addTransition(1, 0, new NFA.Symbol(4));   // segment break
+    nfa.addAcceptId(31);
+    nfa.addAcceptId(1);
+    if (addDummyState) {
+      // Unreachable state 32 forces layerSize === 2 without changing accepted language.
+      nfa.addTransition(32, 32, new NFA.Symbol(1));
+    }
+    return compressNFA(nfa);
+  };
+
+  const cnfa32 = buildNfa(false);
+  const cnfa33 = buildNfa(true);
+  assert.equal(cnfa32.numStates, 32);
+  assert.equal(cnfa33.numStates, 33);
+
+  const all = valueMask(1, 2, 3);
+  const sequences = [
+    [all, all, all, all, all, all],
+    [valueMask(1, 2), all, all, all, all, all],
+    [valueMask(1, 2), valueMask(2), all, valueMask(1, 3), all, all],
+    [valueMask(2), valueMask(2), valueMask(3), valueMask(1), all, all],
+    // Widen back to invalidate the memo and force a full recomputation.
+    [all, all, all, all, valueMask(1, 2), all],
+    [valueMask(2), valueMask(2), valueMask(2), valueMask(2), valueMask(2), valueMask(2)],
+  ];
+
+  // Test both memoized multi-segment and non-memoized repeated-cell lines.
+  for (const segments of [[[0, 1, 2], [3, 4, 5]], [[0, 1, 2], [1, 3, 4]]]) {
+    const { context: ctx32, handler: h32 } = initNfa(segments, cnfa32, 6, 3);
+    const { context: ctx33, handler: h33 } = initNfa(segments, cnfa33, 6, 3);
+    assert.equal(h32._layerSize, 1);
+    assert.equal(h33._layerSize, 2);
+
+    for (const seq of sequences) {
+      const g32 = ctx32.grid.slice();
+      const g33 = ctx33.grid.slice();
+      g32.set(seq, 0);
+      g33.set(seq, 0);
+      const q32 = createAccumulator();
+      const q33 = createAccumulator();
+
+      assert.equal(h32.enforceConsistency(g32, q32), h33.enforceConsistency(g33, q33));
+      assert.deepEqual([...g32.subarray(0, 6)], [...g33.subarray(0, 6)]);
+      assert.deepEqual([...q32.touched].sort((a, b) => a - b), [...q33.touched].sort((a, b) => a - b));
+    }
+  }
+});
+
 logSuiteComplete('NFA handler');

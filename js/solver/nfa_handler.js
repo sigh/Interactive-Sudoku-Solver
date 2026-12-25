@@ -106,7 +106,7 @@ export class NFAConstraint extends SudokuConstraintHandler {
     const layerSize = cnfa.startingStates.words.length;
     this._layerSize = layerSize;
     this._layerWords = new Uint32Array((steps.length + 1) * layerSize);
-    if (NFAConstraint._scratchWords.length < layerSize) {
+    if (layerSize > 1 && NFAConstraint._scratchWords.length < layerSize) {
       NFAConstraint._scratchWords = new Uint32Array(layerSize);
     }
 
@@ -138,6 +138,30 @@ export class NFAConstraint extends SudokuConstraintHandler {
 
   enforceConsistency(grid, pQueue) {
     const steps = this._steps;
+    const memoValues = this._memoValues;
+
+    // The memo is reusable if no cell gained a value since (e.g. by a
+    // backtrack). Otherwise, do a full pass.
+    let reuse = this._memoValid;
+    if (reuse) {
+      for (let i = 0; i < steps.length; i++) {
+        if (steps[i] >= 0 && (grid[steps[i]] & ~memoValues[i])) {
+          reuse = false;
+          break;
+        }
+      }
+    }
+    this._memoValid = false;
+
+    const ok = this._layerSize === 1
+      ? this._enforceSingleWord(grid, pQueue, reuse)
+      : this._enforceMultiWord(grid, pQueue, reuse);
+    if (ok) this._memoValid = memoValues !== null;
+    return ok;
+  }
+
+  _enforceMultiWord(grid, pQueue, reuse) {
+    const steps = this._steps;
     const numSteps = steps.length;
     const segmentBreakMask = this._segmentBreakMask;
     const cnfa = this._cnfa;
@@ -148,17 +172,10 @@ export class NFAConstraint extends SudokuConstraintHandler {
     const memoValues = this._memoValues;
     const scratchWords = NFAConstraint._scratchWords;
 
-    // The memo is reusable if no cell gained a value since (e.g. by a
-    // backtrack). Otherwise, do a full pass.
-    let reuse = this._memoValid;
-    for (let i = 0; reuse && i < numSteps; i++) {
-      if (steps[i] >= 0 && (grid[steps[i]] & ~memoValues[i])) reuse = false;
-    }
     if (!reuse) {
       const startWords = cnfa.startingStates.words;
       for (let w = 0; w < layerSize; w++) layerWords[w] = startWords[w];
     }
-    this._memoValid = false;
 
     // Forward pass: Find all states reachable from the start state.
     // A step whose values and incoming layer are unchanged since the memo
@@ -187,9 +204,9 @@ export class NFAConstraint extends SudokuConstraintHandler {
         let word = layerWords[base + wordIndex];
         const stateIndexBase = (wordIndex << 5) + 31;
         while (word) {
-          const clz = Math.clz32(word);
-          word ^= 0x80000000 >>> clz;
-          const stateIndex = stateIndexBase - clz;
+          const lowestBit = word & -word;
+          word ^= lowestBit;
+          const stateIndex = stateIndexBase - Math.clz32(lowestBit);
           const endJ = transitionOffsets[stateIndex + 1];
           for (let j = transitionOffsets[stateIndex]; j < endJ; j++) {
             const entry = transitionEntries[j];
@@ -217,10 +234,7 @@ export class NFAConstraint extends SudokuConstraintHandler {
       if (!anyState) return false;
     }
 
-    if (reuse && start < 0) {  // Unchanged: already at a fixpoint.
-      this._memoValid = true;
-      return true;
-    }
+    if (reuse && start < 0) return true;  // Unchanged: already at a fixpoint.
 
     // Backward pass: Filter down to only the states that can reach an accepting
     // state. Prune any unsupported values from the grid.
@@ -287,7 +301,94 @@ export class NFAConstraint extends SudokuConstraintHandler {
       if (i <= start && !layerChanged) break;
     }
 
-    this._memoValid = memoValues !== null;
+    return true;
+  }
+
+  // Scalar fast path for <= 32 states: keeps each layer in a single Uint32
+  // register, avoiding inner word loops, `_scratchWords`, `entry >>> 21` shifts,
+  // and `i * layerSize` multiplies.
+  _enforceSingleWord(grid, pQueue, reuse) {
+    const steps = this._steps;
+    const numSteps = steps.length;
+    const segmentBreakMask = this._segmentBreakMask;
+    const cnfa = this._cnfa;
+    const transitionEntries = cnfa.transitionEntries;
+    const transitionOffsets = cnfa.transitionOffsets;
+    const layerWords = this._layerWords;
+    const memoValues = this._memoValues;
+
+    if (!reuse) layerWords[0] = cnfa.startingStates.words[0];
+
+    let start = -1;
+    let end = 0;
+    let layerChanged = false;
+    for (let i = 0; i < numSteps; i++) {
+      const step = steps[i];
+      const values = step < 0 ? segmentBreakMask : grid[step];
+      if (reuse && !layerChanged && (step < 0 || values === memoValues[i])) continue;
+      if (start < 0) start = i;
+      end = i + 1;
+
+      let nextWord = 0;
+      let word = layerWords[i];
+      while (word) {
+        const lowestBit = word & -word;
+        word ^= lowestBit;
+        const stateIndex = 31 - Math.clz32(lowestBit);
+        const endJ = transitionOffsets[stateIndex + 1];
+        for (let j = transitionOffsets[stateIndex]; j < endJ; j++) {
+          const entry = transitionEntries[j];
+          if (values & entry) nextWord |= 1 << (entry >>> 16);
+        }
+      }
+
+      const stored = layerWords[i + 1];
+      const outWord = reuse ? (stored & nextWord) : nextWord;
+      // Bitwise XOR avoids signed/unsigned mismatch when bit 31 is set.
+      layerChanged = (outWord ^ stored) !== 0;
+      if (layerChanged) layerWords[i + 1] = outWord;
+      if (!outWord) return false;
+    }
+
+    if (reuse && start < 0) return true;
+    if (!(layerWords[numSteps] &= cnfa.acceptingStates.words[0])) return false;
+
+    for (let i = end - 1; i >= 0; i--) {
+      const step = steps[i];
+      const values = step < 0 ? segmentBreakMask : grid[step];
+      const origWord = layerWords[i];
+      const nextLayer = layerWords[i + 1];
+      let word = origWord;
+      let keptWord = 0;
+      let supportedValues = 0;
+
+      while (word) {
+        const lowestBit = word & -word;
+        word ^= lowestBit;
+        const stateIndex = 31 - Math.clz32(lowestBit);
+        const endJ = transitionOffsets[stateIndex + 1];
+        for (let j = transitionOffsets[stateIndex]; j < endJ; j++) {
+          const entry = transitionEntries[j];
+          const maskedValues = values & entry;
+          if (maskedValues && (nextLayer & (1 << (entry >>> 16)))) {
+            supportedValues |= maskedValues;
+            keptWord |= lowestBit;
+            if (supportedValues === values) break;
+          }
+        }
+      }
+
+      if (!supportedValues) return false;
+      layerChanged = (keptWord ^ origWord) !== 0;
+      if (layerChanged) layerWords[i] = keptWord;
+      if (step >= 0 && values !== supportedValues) {
+        grid[step] = supportedValues;
+        pQueue.addForCell(step);
+      }
+      if (memoValues) memoValues[i] = supportedValues;
+      if (i <= start && !layerChanged) break;
+    }
+
     return true;
   }
 }
